@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { CheckCircle2, Eye, History, Stethoscope } from 'lucide-react';
 import { APP_BRANDING } from '../config/branding';
 import { signInWithGoogle } from '../lib/firebase';
@@ -9,6 +10,7 @@ interface LoginScreenProps {
   onToggleLargeText: () => void;
   externalError?: string | null;
   onClearExternalError?: () => void;
+  onSignedIn?: (user: User) => Promise<void>;
 }
 
 function formatSignInError(err: unknown): string {
@@ -46,8 +48,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onToggleLargeText,
   externalError,
   onClearExternalError,
+  onSignedIn,
 }) => {
   const [signingIn, setSigningIn] = useState(false);
+  const [slowSignIn, setSlowSignIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [imgError, setImgError] = useState(false);
 
@@ -56,18 +60,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   useEffect(() => {
     if (externalError) {
       setSigningIn(false);
+      setSlowSignIn(false);
     }
   }, [externalError]);
 
+  useEffect(() => {
+    if (!signingIn) {
+      setSlowSignIn(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowSignIn(true), 10000);
+    return () => window.clearTimeout(timer);
+  }, [signingIn]);
+
   const handleLogin = async () => {
     setSigningIn(true);
+    setSlowSignIn(false);
     setErrorMsg(null);
     onClearExternalError?.();
     try {
-      await signInWithGoogle();
+      const user = await signInWithGoogle();
+      if (onSignedIn) {
+        await onSignedIn(user);
+      }
     } catch (err) {
       setErrorMsg(formatSignInError(err));
+    } finally {
       setSigningIn(false);
+      setSlowSignIn(false);
     }
   };
 
@@ -158,6 +178,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </svg>
               <span>{signingIn ? 'Signing in...' : 'Continue with Google (Login / Sign Up)'}</span>
             </button>
+
+            {signingIn && slowSignIn && (
+              <p className="mt-3 text-sm text-[#43564B]">
+                Taking a while? Check if a Google pop-up window opened or was blocked, or{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSigningIn(false);
+                    setSlowSignIn(false);
+                  }}
+                  className="font-semibold text-[#195E3B] underline hover:no-underline cursor-pointer"
+                >
+                  tap here to reset
+                </button>
+                .
+              </p>
+            )}
           </div>
 
           {/* Right Photo Column */}

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AdminView } from './components/AdminView';
 import { DashboardView } from './components/DashboardView';
 import { DiagnosisWizard } from './components/DiagnosisWizard';
@@ -52,6 +52,8 @@ function AppContent() {
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
 
+  const sessionLoadRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
+
   useEffect(() => {
     const root = document.documentElement;
     if (largeText) {
@@ -61,20 +63,12 @@ function AppContent() {
     }
   }, [largeText]);
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser) {
-        setProfile(null);
-        setUserIsAdmin(false);
-        setDiagnoses([]);
-        setAllUsers([]);
-        setAllDiagnosesAdmin([]);
-        setAdmins([]);
-        setAdminInvites([]);
-        setAuthLoading(false);
-        return;
-      }
+  const loadUserSession = useCallback(async (firebaseUser: User) => {
+    if (sessionLoadRef.current?.uid === firebaseUser.uid) {
+      return sessionLoadRef.current.promise;
+    }
 
+    const promise = (async () => {
       try {
         const userProf = await ensureUserProfile(firebaseUser);
         const isAdm = await checkIsAdmin(firebaseUser, userProf.displayName);
@@ -97,12 +91,37 @@ function AppContent() {
         setProfile(null);
         setUserIsAdmin(false);
       } finally {
+        if (sessionLoadRef.current?.uid === firebaseUser.uid) {
+          sessionLoadRef.current = null;
+        }
         setAuthLoading(false);
       }
+    })();
+
+    sessionLoadRef.current = { uid: firebaseUser.uid, promise };
+    return promise;
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!firebaseUser) {
+        sessionLoadRef.current = null;
+        setProfile(null);
+        setUserIsAdmin(false);
+        setDiagnoses([]);
+        setAllUsers([]);
+        setAllDiagnosesAdmin([]);
+        setAdmins([]);
+        setAdminInvites([]);
+        setAuthLoading(false);
+        return;
+      }
+
+      void loadUserSession(firebaseUser);
     });
 
     return () => unsub();
-  }, []);
+  }, [loadUserSession]);
 
   // Personal diagnosis history subscription
   useEffect(() => {
@@ -218,6 +237,7 @@ function AppContent() {
         onToggleLargeText={handleToggleLargeText}
         externalError={authError}
         onClearExternalError={() => setAuthError(null)}
+        onSignedIn={loadUserSession}
       />
     );
   }
