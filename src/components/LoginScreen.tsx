@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, History, Stethoscope } from 'lucide-react';
 import { APP_BRANDING } from '../config/branding';
 import { signInWithGoogle } from '../lib/firebase';
@@ -9,6 +9,36 @@ interface LoginScreenProps {
   onToggleLargeText: () => void;
   externalError?: string | null;
   onClearExternalError?: () => void;
+}
+
+function formatSignInError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const codeMatch = raw.match(/auth\/[a-z0-9-]+/i);
+  const code = codeMatch ? codeMatch[0].toLowerCase() : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Sign-in window was closed before finishing. Tap the green button again when ready.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Another sign-in window is already open or was interrupted. Please tap the green button once and wait.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked by your phone browser. Please allow pop-ups, or open this link directly in Safari or Chrome instead of WhatsApp/social app browsers. (auth/popup-blocked)';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `This domain (${host || 'current site'}) is not authorized in Firebase yet. Add "${host || 'your Vercel domain'}" under Firebase Console -> Authentication -> Settings -> Authorized domains. (auth/unauthorized-domain)`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google sign-in is not enabled in Firebase Console -> Authentication -> Sign-in method. (auth/operation-not-allowed)';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting to Google Sign-In. Check your mobile internet, VPN, or ad-blocker and try again. (auth/network-request-failed)';
+  }
+
+  return code
+    ? `Could not sign in right now (${code}). Please try again or open the link in Chrome/Safari.`
+    : 'Could not sign in right now. Please try again in a moment.';
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
@@ -23,6 +53,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const displayError = externalError || errorMsg;
 
+  useEffect(() => {
+    if (externalError) {
+      setSigningIn(false);
+    }
+  }, [externalError]);
+
   const handleLogin = async () => {
     setSigningIn(true);
     setErrorMsg(null);
@@ -30,12 +66,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       await signInWithGoogle();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sign in.';
-      if (msg.includes('popup-closed-by-user')) {
-        setErrorMsg('Sign-in window was closed. Please click the green button again when ready.');
-      } else {
-        setErrorMsg('Could not sign in right now. Please try again in a moment.');
-      }
+      setErrorMsg(formatSignInError(err));
       setSigningIn(false);
     }
   };

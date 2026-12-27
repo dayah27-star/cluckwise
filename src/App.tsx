@@ -82,8 +82,18 @@ function AppContent() {
         setProfile(userProf);
         setUserIsAdmin(isAdm);
         setLargeText(userProf.largeTextPreferred);
-      } catch {
-        setAuthError('Could not load your account. Please try signing in again.');
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : '';
+        const detail = raw.includes('permission-denied')
+          ? 'permission-denied'
+          : raw.includes('offline')
+            ? 'client-offline'
+            : '';
+        setAuthError(
+          detail
+            ? `Could not load your account (${detail}). Please try signing in again.`
+            : 'Could not load your account. Please try signing in again.'
+        );
         setProfile(null);
         setUserIsAdmin(false);
       } finally {
