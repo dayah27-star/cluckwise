@@ -37,7 +37,11 @@ export type AppLogoConfig =
 export const APP_BRANDING: {
   appName: string;
   tagline: string;
-  logo: AppLogoConfig;
+  logo: {
+  type: 'image',
+  src: '/custom-icons/CluckWise Logo.jpeg',
+  alt: 'CluckWise Logo',
+},
   heroImage: string;
   diseaseImages: Partial<Record<string, string>>;
 } = {
