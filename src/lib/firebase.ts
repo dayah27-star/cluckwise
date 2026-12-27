@@ -120,9 +120,12 @@ export async function signOutUser(): Promise<void> {
 
 export async function ensureUserProfile(firebaseUser: User): Promise<UserProfileData> {
   const userRef = doc(db, 'users', firebaseUser.uid);
-  const safeName = (firebaseUser.displayName || 'Farmer').trim().slice(0, 100) || 'Farmer';
-  const safeEmail = (firebaseUser.email || '').trim().slice(0, 150);
-  const safePhoto = (firebaseUser.photoURL || '').trim().slice(0, 500);
+  const providerEmail = firebaseUser.providerData?.find((p) => p?.email)?.email || '';
+  const providerName = firebaseUser.providerData?.find((p) => p?.displayName)?.displayName || '';
+  const providerPhoto = firebaseUser.providerData?.find((p) => p?.photoURL)?.photoURL || '';
+  const safeName = (firebaseUser.displayName || providerName || 'Farmer').trim().slice(0, 100) || 'Farmer';
+  const safeEmail = (firebaseUser.email || providerEmail).trim().slice(0, 150);
+  const safePhoto = (firebaseUser.photoURL || providerPhoto).trim().slice(0, 500);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
@@ -130,7 +133,7 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       return {
         uid: firebaseUser.uid,
         displayName: data.displayName || safeName,
-        email: safeEmail,
+        email: safeEmail || data.email || '',
         photoURL: data.photoURL || safePhoto,
         largeTextPreferred: Boolean(data.largeTextPreferred),
         createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
@@ -163,7 +166,7 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
 
 export async function checkIsAdmin(firebaseUser: User, displayName?: string): Promise<boolean> {
   const email = (firebaseUser.email || '').trim().toLowerCase();
-  if (isPrimaryAdminEmail(email)) {
+  if (firebaseUser.emailVerified && isPrimaryAdminEmail(email)) {
     return true;
   }
   const adminRef = doc(db, 'admins', firebaseUser.uid);
@@ -171,8 +174,8 @@ export async function checkIsAdmin(firebaseUser: User, displayName?: string): Pr
     const snap = await getDoc(adminRef);
     if (snap.exists()) return true;
 
-    // Check invite for this user's own email; never block standard sign-in if invite lookup fails
-    if (email) {
+    // Check invite only when the user has a verified email matching Firestore rules
+    if (firebaseUser.emailVerified && email) {
       try {
         const inviteQuery = query(
           collection(db, 'admin_invites'),

@@ -16,11 +16,13 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function hasVerifiedEmail() {
       return isSignedIn() &&
+        request.auth.token.email_verified == true &&
         'email' in request.auth.token &&
         request.auth.token.email is string;
     }
@@ -30,8 +32,8 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return hasVerifiedEmail() && (
-        request.auth.token.email.lower() == '2026124639@student.uitm.edu.my' ||
+      return isSignedIn() && (
+        (hasVerifiedEmail() && request.auth.token.email.lower() == '2026124639@student.uitm.edu.my') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
