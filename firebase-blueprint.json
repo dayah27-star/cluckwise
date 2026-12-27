@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile data",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "largeTextPreferred": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "displayName", "email"]
+    },
+    "Diagnosis": {
+      "title": "Diagnosis",
+      "description": "Saved diagnosis record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 64 },
+        "ageGroup": { "type": "string", "enum": ["chick", "young", "adult"] },
+        "selectedSymptoms": { "type": "array" },
+        "primaryDisease": { "type": "string", "maxLength": 120 },
+        "certaintyFactor": { "type": "integer" },
+        "firedRules": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "primaryDisease", "certaintyFactor"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Admin record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 150 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "addedBy": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "email"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pending admin invite",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "addedBy": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "email"]
+    },
+    "DiseaseCustom": {
+      "title": "DiseaseCustom",
+      "description": "Custom editable disease and symptoms data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "causeType": { "type": "string", "enum": ["Viral", "Bacterial", "Parasitic"] },
+        "summary": { "type": "string", "maxLength": 500 },
+        "image": { "type": "string", "maxLength": 500 },
+        "affectedAges": { "type": "string", "maxLength": 150 },
+        "actions": { "type": "array" },
+        "symptoms": { "type": "array" }
+      },
+      "required": ["id", "name", "causeType"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profile document"
+    },
+    "/users/{userId}/diagnoses/{diagnosisId}": {
+      "schema": { "$ref": "#/entities/Diagnosis" },
+      "description": "Personal diagnosis history subcollection"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Admin access control list"
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Pending admin invites"
+    },
+    "/diseases/{diseaseId}": {
+      "schema": { "$ref": "#/entities/DiseaseCustom" },
+      "description": "Editable diseases and symptoms database for admin"
+    }
+  }
+}

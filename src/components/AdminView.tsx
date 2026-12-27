@@ -1,0 +1,1662 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  CheckSquare,
+  ClipboardList,
+  Plus,
+  Search,
+  ShieldCheck,
+  Square,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  DISEASES,
+  type DiseaseInfo,
+  SYMPTOM_BY_ID,
+  getRecordMatchPercent,
+} from '../data/poultryKnowledgeBase';
+import {
+  addAdminByEmail,
+  deleteCustomDisease,
+  deleteDiagnosisRecord,
+  deleteMultipleCustomDiseases,
+  deleteMultipleDiagnosisRecords,
+  deleteMultipleUsersAndDiagnoses,
+  grantAdminToUser,
+  isPrimaryAdminEmail,
+  removeAdminInvite,
+  revokeAdminAccess,
+  revokeMultipleAdmins,
+  saveCustomDisease,
+  subscribeCustomDiseases,
+  type AdminInviteRecord,
+  type AdminRecord,
+  type SavedDiagnosisRecord,
+  type UserProfileData,
+} from '../lib/backend';
+import { SymptomIllustration } from './SymptomIllustration';
+
+interface AdminViewProps {
+  currentAdminUid: string;
+  allUsers: UserProfileData[];
+  allDiagnoses: SavedDiagnosisRecord[];
+  admins: AdminRecord[];
+  adminInvites: AdminInviteRecord[];
+  loading: boolean;
+}
+
+export const AdminView: React.FC<AdminViewProps> = ({
+  currentAdminUid,
+  allUsers,
+  allDiagnoses,
+  admins,
+  adminInvites,
+  loading,
+}) => {
+  const [tab, setTab] = useState<'diagnoses' | 'users' | 'admins' | 'diseases'>('diagnoses');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterUserId, setFilterUserId] = useState<string>('all');
+  const [selectedRecord, setSelectedRecord] = useState<SavedDiagnosisRecord | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Multi-select state for Diagnoses
+  const [diagSelectMode, setDiagSelectMode] = useState(false);
+  const [selectedDiagKeys, setSelectedDiagKeys] = useState<Set<string>>(new Set());
+  const [confirmBulkDiagDelete, setConfirmBulkDiagDelete] = useState(false);
+  const [bulkDeletingDiags, setBulkDeletingDiags] = useState(false);
+
+  // Multi-select state for Users
+  const [userSelectMode, setUserSelectMode] = useState(false);
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
+  const [confirmBulkUserDelete, setConfirmBulkUserDelete] = useState(false);
+  const [bulkDeletingUsers, setBulkDeletingUsers] = useState(false);
+
+  // Multi-select state for Admins & Invites
+  const [adminSelectMode, setAdminSelectMode] = useState(false);
+  const [selectedAdminUids, setSelectedAdminUids] = useState<Set<string>>(new Set());
+  const [confirmBulkAdminRevoke, setConfirmBulkAdminRevoke] = useState(false);
+  const [bulkRevokingAdmins, setBulkRevokingAdmins] = useState(false);
+
+  // Multi-select state for Diseases
+  const [diseaseSelectMode, setDiseaseSelectMode] = useState(false);
+  const [selectedDiseaseIds, setSelectedDiseaseIds] = useState<Set<string>>(new Set());
+  const [confirmBulkDiseaseDelete, setConfirmBulkDiseaseDelete] = useState(false);
+  const [bulkDeletingDiseases, setBulkDeletingDiseases] = useState(false);
+  const [confirmSingleDiseaseId, setConfirmSingleDiseaseId] = useState<string | null>(null);
+
+  // Add admin form state
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [addingAdmin, setAddingAdmin] = useState(false);
+  const [adminMsg, setAdminMsg] = useState<string | null>(null);
+  const [adminErr, setAdminErr] = useState<string | null>(null);
+
+  // Diseases & symptoms management state
+  const [customDiseases, setCustomDiseases] = useState<DiseaseInfo[]>(DISEASES);
+  const [editingDisease, setEditingDisease] = useState<DiseaseInfo | null>(null);
+  const [isNewDisease, setIsNewDisease] = useState(false);
+  const [actionInput, setActionInput] = useState('');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeCustomDiseases(
+      (items) => {
+        const map = new Map<string, DiseaseInfo>();
+        for (const d of DISEASES) map.set(d.id, d);
+        for (const d of items) map.set(d.id, d);
+        setCustomDiseases(Array.from(map.values()));
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, []);
+
+  const showTempStatus = (msg: string) => {
+    setActionErr(null);
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(null), 4000);
+  };
+
+  const resetAllSelectionModes = () => {
+    setDiagSelectMode(false);
+    setSelectedDiagKeys(new Set());
+    setConfirmBulkDiagDelete(false);
+    setUserSelectMode(false);
+    setSelectedUserIds(new Set());
+    setConfirmBulkUserDelete(false);
+    setAdminSelectMode(false);
+    setSelectedAdminUids(new Set());
+    setConfirmBulkAdminRevoke(false);
+    setDiseaseSelectMode(false);
+    setSelectedDiseaseIds(new Set());
+    setConfirmBulkDiseaseDelete(false);
+    setConfirmSingleDiseaseId(null);
+  };
+
+  const userById = useMemo(() => {
+    const map = new Map<string, UserProfileData>();
+    for (const u of allUsers) {
+      map.set(u.uid, u);
+    }
+    return map;
+  }, [allUsers]);
+
+  const adminUidSet = useMemo(() => new Set(admins.map((a) => a.uid)), [admins]);
+
+  const diagnosisCountByUser = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of allDiagnoses) {
+      counts.set(d.userId, (counts.get(d.userId) || 0) + 1);
+    }
+    return counts;
+  }, [allDiagnoses]);
+
+  const getDiagKey = (rec: SavedDiagnosisRecord) => `${rec.userId}::${rec.id}`;
+
+  const filteredDiagnoses = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return allDiagnoses.filter((rec) => {
+      if (filterUserId !== 'all' && rec.userId !== filterUserId) return false;
+      if (!q) return true;
+      const owner = userById.get(rec.userId);
+      const ownerText = `${owner?.displayName || ''} ${owner?.email || ''}`.toLowerCase();
+      const symText = rec.selectedSymptoms
+        .map((s) => SYMPTOM_BY_ID[s]?.label || s)
+        .join(' ')
+        .toLowerCase();
+      return (
+        rec.primaryDisease.toLowerCase().includes(q) ||
+        ownerText.includes(q) ||
+        symText.includes(q) ||
+        rec.notes.toLowerCase().includes(q)
+      );
+    });
+  }, [allDiagnoses, filterUserId, searchTerm, userById]);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return allUsers;
+    return allUsers.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q)
+    );
+  }, [allUsers, searchTerm]);
+
+  const selectableUsers = useMemo(
+    () =>
+      filteredUsers.filter(
+        (u) => u.uid !== currentAdminUid && !isPrimaryAdminEmail(u.email)
+      ),
+    [filteredUsers, currentAdminUid]
+  );
+
+  const revocableAdmins = useMemo(
+    () =>
+      admins.filter(
+        (a) => a.uid !== currentAdminUid && !isPrimaryAdminEmail(a.email)
+      ),
+    [admins, currentAdminUid]
+  );
+
+  const toggleDiagKey = (key: string) => {
+    setSelectedDiagKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setConfirmBulkDiagDelete(false);
+  };
+
+  const allFilteredDiagsSelected =
+    filteredDiagnoses.length > 0 &&
+    filteredDiagnoses.every((rec) => selectedDiagKeys.has(getDiagKey(rec)));
+
+  const toggleSelectAllFilteredDiags = () => {
+    if (allFilteredDiagsSelected) {
+      setSelectedDiagKeys(new Set());
+    } else {
+      setSelectedDiagKeys(new Set(filteredDiagnoses.map(getDiagKey)));
+    }
+    setConfirmBulkDiagDelete(false);
+  };
+
+  const handleBulkDeleteDiagnoses = async () => {
+    const itemsToDelete = allDiagnoses
+      .filter((rec) => selectedDiagKeys.has(getDiagKey(rec)))
+      .map((rec) => ({ userId: rec.userId, id: rec.id }));
+    if (itemsToDelete.length === 0) return;
+
+    setBulkDeletingDiags(true);
+    setActionErr(null);
+    try {
+      await deleteMultipleDiagnosisRecords(itemsToDelete);
+      setSelectedDiagKeys(new Set());
+      setConfirmBulkDiagDelete(false);
+      setDiagSelectMode(false);
+      showTempStatus(`Deleted ${itemsToDelete.length} diagnosis record(s).`);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not delete selected diagnoses.');
+    } finally {
+      setBulkDeletingDiags(false);
+    }
+  };
+
+  const toggleUserSelection = (uid: string) => {
+    setSelectedUserIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+    setConfirmBulkUserDelete(false);
+  };
+
+  const allSelectableUsersSelected =
+    selectableUsers.length > 0 &&
+    selectableUsers.every((u) => selectedUserIds.has(u.uid));
+
+  const toggleSelectAllUsers = () => {
+    if (allSelectableUsersSelected) {
+      setSelectedUserIds(new Set());
+    } else {
+      setSelectedUserIds(new Set(selectableUsers.map((u) => u.uid)));
+    }
+    setConfirmBulkUserDelete(false);
+  };
+
+  const handleBulkDeleteUsers = async () => {
+    const uids = Array.from(selectedUserIds);
+    if (uids.length === 0) return;
+    setBulkDeletingUsers(true);
+    setActionErr(null);
+    try {
+      await deleteMultipleUsersAndDiagnoses(uids);
+      setSelectedUserIds(new Set());
+      setConfirmBulkUserDelete(false);
+      setUserSelectMode(false);
+      showTempStatus(`Removed ${uids.length} user profile(s) and their saved diagnoses.`);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not delete selected users.');
+    } finally {
+      setBulkDeletingUsers(false);
+    }
+  };
+
+  const toggleAdminSelection = (uid: string) => {
+    setSelectedAdminUids((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+    setConfirmBulkAdminRevoke(false);
+  };
+
+  const allRevocableAdminsSelected =
+    revocableAdmins.length > 0 &&
+    revocableAdmins.every((a) => selectedAdminUids.has(a.uid));
+
+  const toggleSelectAllAdmins = () => {
+    if (allRevocableAdminsSelected) {
+      setSelectedAdminUids(new Set());
+    } else {
+      setSelectedAdminUids(new Set(revocableAdmins.map((a) => a.uid)));
+    }
+    setConfirmBulkAdminRevoke(false);
+  };
+
+  const handleBulkRevokeAdmins = async () => {
+    const uids = Array.from(selectedAdminUids);
+    if (uids.length === 0) return;
+    setBulkRevokingAdmins(true);
+    setActionErr(null);
+    try {
+      await revokeMultipleAdmins(uids);
+      setSelectedAdminUids(new Set());
+      setConfirmBulkAdminRevoke(false);
+      setAdminSelectMode(false);
+      showTempStatus(`Revoked admin access for ${uids.length} account(s).`);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not revoke selected admins.');
+    } finally {
+      setBulkRevokingAdmins(false);
+    }
+  };
+
+  const toggleDiseaseSelection = (id: string) => {
+    setSelectedDiseaseIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setConfirmBulkDiseaseDelete(false);
+  };
+
+  const allDiseasesSelected =
+    customDiseases.length > 0 &&
+    customDiseases.every((d) => selectedDiseaseIds.has(d.id));
+
+  const toggleSelectAllDiseases = () => {
+    if (allDiseasesSelected) {
+      setSelectedDiseaseIds(new Set());
+    } else {
+      setSelectedDiseaseIds(new Set(customDiseases.map((d) => d.id)));
+    }
+    setConfirmBulkDiseaseDelete(false);
+  };
+
+  const handleBulkDeleteDiseases = async () => {
+    const ids = Array.from(selectedDiseaseIds);
+    if (ids.length === 0) return;
+    setBulkDeletingDiseases(true);
+    setActionErr(null);
+    try {
+      await deleteMultipleCustomDiseases(ids);
+      setCustomDiseases((prev) => prev.filter((d) => !selectedDiseaseIds.has(d.id)));
+      setSelectedDiseaseIds(new Set());
+      setConfirmBulkDiseaseDelete(false);
+      setDiseaseSelectMode(false);
+      showTempStatus(`Deleted ${ids.length} disease entry(ies).`);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not delete selected diseases.');
+    } finally {
+      setBulkDeletingDiseases(false);
+    }
+  };
+
+  const handleDeleteRecord = async () => {
+    if (!selectedRecord || !confirmDeleteId) return;
+    setDeleting(true);
+    try {
+      await deleteDiagnosisRecord(selectedRecord.userId, selectedRecord.id);
+      setConfirmDeleteId(null);
+      setSelectedRecord(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleAddAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminMsg(null);
+    setAdminErr(null);
+    const clean = newAdminEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      setAdminErr('Please enter a valid email address.');
+      return;
+    }
+    setAddingAdmin(true);
+    try {
+      const result = await addAdminByEmail(currentAdminUid, clean, allUsers);
+      if (result === 'granted') {
+        setAdminMsg(`Successfully granted admin access to ${clean}.`);
+      } else {
+        setAdminMsg(`Sent admin invite to ${clean}. They will become admin when they sign in.`);
+      }
+      setNewAdminEmail('');
+    } catch (err) {
+      setAdminErr(err instanceof Error ? err.message : 'Could not add admin.');
+    } finally {
+      setAddingAdmin(false);
+    }
+  };
+
+  const handleSaveDisease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDisease) return;
+    setActionErr(null);
+    try {
+      await saveCustomDisease(editingDisease);
+      setEditingDisease(null);
+      showTempStatus('Disease and care instructions updated successfully.');
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not save disease.');
+    }
+  };
+
+  const handleDeleteDisease = async (diseaseId: string) => {
+    setActionErr(null);
+    try {
+      await deleteCustomDisease(diseaseId);
+      setCustomDiseases((prev) => prev.filter((d) => d.id !== diseaseId));
+      setConfirmSingleDiseaseId(null);
+      showTempStatus('Disease guideline deleted.');
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Could not delete disease.');
+    }
+  };
+
+  const matchedDiseaseInfo = useMemo(() => {
+    if (!selectedRecord) return null;
+    return customDiseases.find(
+      (d) => d.name.toLowerCase() === selectedRecord.primaryDisease.toLowerCase()
+    );
+  }, [selectedRecord, customDiseases]);
+
+  return (
+    <div className="space-y-6">
+      {/* Admin Header */}
+      <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold uppercase tracking-wider mb-2">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Administrator Control Center</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#14231B]">
+            System Administration
+          </h1>
+          <p className="text-sm sm:text-base text-[#4A5D52] mt-1">
+            Manage all farmer accounts, review diagnosis records, configure admin permissions, and edit diseases.
+          </p>
+        </div>
+
+        {/* Tab Navigation */}
+        <div className="flex flex-wrap items-center gap-2 p-1 bg-[#F2F6F3] rounded-xl border border-[#DCE4DE]">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('diagnoses');
+              setSearchTerm('');
+              resetAllSelectionModes();
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+              tab === 'diagnoses'
+                ? 'bg-white text-[#14231B] shadow-sm border border-[#DCE4DE]'
+                : 'text-[#4A5D52] hover:text-[#14231B]'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 text-[#195E3B]" />
+            <span>All Diagnoses ({allDiagnoses.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('users');
+              setSearchTerm('');
+              resetAllSelectionModes();
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+              tab === 'users'
+                ? 'bg-white text-[#14231B] shadow-sm border border-[#DCE4DE]'
+                : 'text-[#4A5D52] hover:text-[#14231B]'
+            }`}
+          >
+            <Users className="w-4 h-4 text-[#195E3B]" />
+            <span>Users ({allUsers.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('admins');
+              setSearchTerm('');
+              resetAllSelectionModes();
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+              tab === 'admins'
+                ? 'bg-white text-[#14231B] shadow-sm border border-[#DCE4DE]'
+                : 'text-[#4A5D52] hover:text-[#14231B]'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-[#195E3B]" />
+            <span>Admins ({admins.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('diseases');
+              setSearchTerm('');
+              resetAllSelectionModes();
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+              tab === 'diseases'
+                ? 'bg-white text-[#14231B] shadow-sm border border-[#DCE4DE]'
+                : 'text-[#4A5D52] hover:text-[#14231B]'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 text-[#195E3B]" />
+            <span>Diseases & Care ({customDiseases.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div role="status" className="p-4 rounded-xl bg-[#EAF3ED] border border-[#C5DEC9] text-[#134A2E] text-base font-semibold">
+          {statusMsg}
+        </div>
+      )}
+      {actionErr && (
+        <div role="alert" className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-base font-semibold">
+          {actionErr}
+        </div>
+      )}
+
+      {/* Tab 1: Diagnoses */}
+      {tab === 'diagnoses' && (
+        <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#4A5D52]" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search disease, symptoms, notes, or user..."
+                className="w-full pl-12 pr-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label htmlFor="filter-farmer" className="text-sm font-bold text-[#14231B] whitespace-nowrap">
+                Filter Farmer:
+              </label>
+              <select
+                id="filter-farmer"
+                value={filterUserId}
+                onChange={(e) => setFilterUserId(e.target.value)}
+                className="px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+              >
+                <option value="all">All Farmers ({allUsers.length})</option>
+                {allUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {u.displayName} ({u.email})
+                  </option>
+                ))}
+              </select>
+
+              {filteredDiagnoses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (diagSelectMode) {
+                      setDiagSelectMode(false);
+                      setSelectedDiagKeys(new Set());
+                      setConfirmBulkDiagDelete(false);
+                    } else {
+                      setDiagSelectMode(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    diagSelectMode
+                      ? 'bg-[#195E3B] border-[#195E3B] text-white'
+                      : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
+                  }`}
+                >
+                  {diagSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                  <span>{diagSelectMode ? 'Cancel Select' : 'Select'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {diagSelectMode && (
+            <div className="p-4 rounded-xl bg-[#F4F8F5] border border-[#C5DEC9] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllFilteredDiags}
+                  className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] hover:bg-[#EAF3ED] cursor-pointer"
+                >
+                  {allFilteredDiagsSelected
+                    ? `Deselect All (${filteredDiagnoses.length})`
+                    : `Select All (${filteredDiagnoses.length})`}
+                </button>
+                <span className="text-sm font-bold text-[#14231B] font-mono-num">
+                  {selectedDiagKeys.size} selected
+                </span>
+                {selectedDiagKeys.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDiagKeys(new Set());
+                      setConfirmBulkDiagDelete(false);
+                    }}
+                    className="text-sm font-semibold text-[#4A5D52] hover:text-[#14231B] underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {confirmBulkDiagDelete ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-sm font-semibold text-[#991B1B]">
+                    Delete {selectedDiagKeys.size} record(s)?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteDiagnoses}
+                    disabled={bulkDeletingDiags}
+                    className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {bulkDeletingDiags ? 'Deleting...' : 'Yes, Delete Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDiagDelete(false)}
+                    className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={selectedDiagKeys.size === 0}
+                  onClick={() => setConfirmBulkDiagDelete(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Selected ({selectedDiagKeys.size})</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="py-12 text-center text-[#4A5D52] font-semibold">Loading records...</div>
+          ) : filteredDiagnoses.length === 0 ? (
+            <div className="py-12 text-center text-[#4A5D52] bg-[#F9FBF9] rounded-2xl border border-dashed border-[#CBD6CE]">
+              <p className="text-base font-semibold">No diagnosis records found.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#DCE4DE] text-xs font-bold text-[#4A5D52] uppercase tracking-wider">
+                    {diagSelectMode && (
+                      <th className="py-3.5 pl-3 pr-2 w-10">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredDiagsSelected}
+                          onChange={toggleSelectAllFilteredDiags}
+                          aria-label="Select all visible diagnoses"
+                          className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded"
+                        />
+                      </th>
+                    )}
+                    <th className="py-3.5 px-4">Farmer</th>
+                    <th className="py-3.5 px-4">Date & Age</th>
+                    <th className="py-3.5 px-4">Primary Disease Match</th>
+                    <th className="py-3.5 px-4">Match</th>
+                    <th className="py-3.5 px-4">Symptoms</th>
+                    <th className="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAEFEB]">
+                  {filteredDiagnoses.map((rec) => {
+                    const owner = userById.get(rec.userId);
+                    const key = getDiagKey(rec);
+                    const isChecked = selectedDiagKeys.has(key);
+                    return (
+                      <tr
+                        key={key}
+                        onClick={() => {
+                          if (diagSelectMode) toggleDiagKey(key);
+                        }}
+                        className={`transition-colors ${
+                          diagSelectMode ? 'cursor-pointer' : ''
+                        } ${isChecked ? 'bg-[#EAF3ED]/60' : 'hover:bg-[#F8FBF9]'}`}
+                      >
+                        {diagSelectMode && (
+                          <td
+                            className="py-4 pl-3 pr-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleDiagKey(key)}
+                              aria-label={`Select diagnosis ${rec.primaryDisease} for ${owner?.displayName || 'Unknown Farmer'}`}
+                              className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded"
+                            />
+                          </td>
+                        )}
+                        <td className="py-4 px-4">
+                          <p className="font-bold text-[#14231B]">{owner?.displayName || 'Unknown Farmer'}</p>
+                          <p className="text-xs text-[#4A5D52]">{owner?.email || rec.userId}</p>
+                        </td>
+                        <td className="py-4 px-4">
+                          <p className="text-sm font-medium text-[#14231B]">
+                            {rec.createdAt ? new Date(rec.createdAt).toLocaleDateString() : 'N/A'}
+                          </p>
+                          <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold uppercase">
+                            {rec.ageGroup}
+                          </span>
+                        </td>
+                        <td className="py-4 px-4 font-bold text-[#195E3B]">
+                          {rec.primaryDisease}
+                        </td>
+                        <td className="py-4 px-4 font-mono-num font-bold text-[#14231B]">
+                          {getRecordMatchPercent(
+                            rec.ageGroup,
+                            rec.selectedSymptoms,
+                            rec.primaryDisease,
+                            rec.certaintyFactor
+                          )}
+                          %
+                        </td>
+                        <td className="py-4 px-4 text-sm text-[#4A5D52]">
+                          {rec.selectedSymptoms.length} symptoms matched
+                        </td>
+                        <td
+                          className="py-4 px-4 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRecord(rec)}
+                            className="px-4 py-2 rounded-xl bg-[#EAF3ED] hover:bg-[#D5EADB] text-[#195E3B] text-sm font-semibold cursor-pointer"
+                          >
+                            View Details
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Users */}
+      {tab === 'users' && (
+        <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#4A5D52]" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search user name or email..."
+                className="w-full pl-12 pr-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+              />
+            </div>
+
+            {selectableUsers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (userSelectMode) {
+                    setUserSelectMode(false);
+                    setSelectedUserIds(new Set());
+                    setConfirmBulkUserDelete(false);
+                  } else {
+                    setUserSelectMode(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  userSelectMode
+                    ? 'bg-[#195E3B] border-[#195E3B] text-white'
+                    : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
+                }`}
+              >
+                {userSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                <span>{userSelectMode ? 'Cancel Select' : 'Select'}</span>
+              </button>
+            )}
+          </div>
+
+          {userSelectMode && (
+            <div className="p-4 rounded-xl bg-[#F4F8F5] border border-[#C5DEC9] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllUsers}
+                  className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] hover:bg-[#EAF3ED] cursor-pointer"
+                >
+                  {allSelectableUsersSelected
+                    ? `Deselect All (${selectableUsers.length})`
+                    : `Select All (${selectableUsers.length})`}
+                </button>
+                <span className="text-sm font-bold text-[#14231B] font-mono-num">
+                  {selectedUserIds.size} selected
+                </span>
+              </div>
+
+              {confirmBulkUserDelete ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-sm font-semibold text-[#991B1B]">
+                    Delete {selectedUserIds.size} user(s) and all their diagnoses?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteUsers}
+                    disabled={bulkDeletingUsers}
+                    className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {bulkDeletingUsers ? 'Deleting...' : 'Yes, Delete Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkUserDelete(false)}
+                    className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={selectedUserIds.size === 0}
+                  onClick={() => setConfirmBulkUserDelete(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Selected ({selectedUserIds.size})</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#DCE4DE] text-xs font-bold text-[#4A5D52] uppercase tracking-wider">
+                  {userSelectMode && (
+                    <th className="py-3.5 pl-3 pr-2 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allSelectableUsersSelected}
+                        onChange={toggleSelectAllUsers}
+                        aria-label="Select all deletable users"
+                        className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded"
+                      />
+                    </th>
+                  )}
+                  <th className="py-3.5 px-4">Farmer Name</th>
+                  <th className="py-3.5 px-4">Email</th>
+                  <th className="py-3.5 px-4">Saved Diagnoses</th>
+                  <th className="py-3.5 px-4">Role</th>
+                  <th className="py-3.5 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EAEFEB]">
+                {filteredUsers.map((user) => {
+                  const isAdm = adminUidSet.has(user.uid) || isPrimaryAdminEmail(user.email);
+                  const canSelectUser =
+                    user.uid !== currentAdminUid && !isPrimaryAdminEmail(user.email);
+                  const isChecked = selectedUserIds.has(user.uid);
+                  const count = diagnosisCountByUser.get(user.uid) || 0;
+                  return (
+                    <tr
+                      key={user.uid}
+                      onClick={() => {
+                        if (userSelectMode && canSelectUser) toggleUserSelection(user.uid);
+                      }}
+                      className={`transition-colors ${
+                        userSelectMode && canSelectUser ? 'cursor-pointer' : ''
+                      } ${isChecked ? 'bg-[#EAF3ED]/60' : 'hover:bg-[#F8FBF9]'}`}
+                    >
+                      {userSelectMode && (
+                        <td
+                          className="py-4 pl-3 pr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {canSelectUser ? (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleUserSelection(user.uid)}
+                              aria-label={`Select user ${user.displayName}`}
+                              className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded"
+                            />
+                          ) : null}
+                        </td>
+                      )}
+                      <td className="py-4 px-4 font-bold text-[#14231B]">{user.displayName}</td>
+                      <td className="py-4 px-4 text-[#4A5D52]">{user.email}</td>
+                      <td className="py-4 px-4 font-mono-num font-semibold text-[#14231B]">{count}</td>
+                      <td className="py-4 px-4">
+                        {isAdm ? (
+                          <span className="px-3 py-1 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold">
+                            Administrator
+                          </span>
+                        ) : (
+                          <span className="px-3 py-1 rounded-full bg-[#F2F6F3] text-[#4A5D52] text-xs font-medium">
+                            Farmer
+                          </span>
+                        )}
+                      </td>
+                      <td
+                        className="py-4 px-4 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isAdm && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setActionErr(null);
+                              try {
+                                await grantAdminToUser(currentAdminUid, user);
+                                showTempStatus(`Granted admin access to ${user.displayName}.`);
+                              } catch (err) {
+                                setActionErr(
+                                  err instanceof Error ? err.message : 'Could not grant admin access.'
+                                );
+                              }
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-sm font-semibold cursor-pointer"
+                          >
+                            Make Admin
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Admins */}
+      {tab === 'admins' && (
+        <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-8">
+          <div>
+            <h2 className="text-xl font-bold text-[#14231B] mb-2">Grant Admin Access</h2>
+            <p className="text-sm sm:text-base text-[#4A5D52] mb-4">
+              Enter a farmer&apos;s email address to grant them administrator privileges.
+            </p>
+
+            <form onSubmit={handleAddAdminSubmit} className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="email"
+                required
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                placeholder="farmer@example.com"
+                className="flex-1 px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+              />
+              <button
+                type="submit"
+                disabled={addingAdmin}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <UserPlus className="w-5 h-5" />
+                <span>{addingAdmin ? 'Processing...' : 'Add Administrator'}</span>
+              </button>
+            </form>
+
+            {adminMsg && (
+              <p className="mt-3 text-sm font-semibold text-[#195E3B]">{adminMsg}</p>
+            )}
+            {adminErr && (
+              <p className="mt-3 text-sm font-semibold text-[#991B1B]">{adminErr}</p>
+            )}
+          </div>
+
+          <div className="pt-6 border-t border-[#E6ECE7] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-xl font-bold text-[#14231B]">Current Administrators</h2>
+              {revocableAdmins.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (adminSelectMode) {
+                      setAdminSelectMode(false);
+                      setSelectedAdminUids(new Set());
+                      setConfirmBulkAdminRevoke(false);
+                    } else {
+                      setAdminSelectMode(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    adminSelectMode
+                      ? 'bg-[#195E3B] border-[#195E3B] text-white'
+                      : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
+                  }`}
+                >
+                  {adminSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                  <span>{adminSelectMode ? 'Cancel Select' : 'Select'}</span>
+                </button>
+              )}
+            </div>
+
+            {adminSelectMode && (
+              <div className="p-4 rounded-xl bg-[#F4F8F5] border border-[#C5DEC9] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllAdmins}
+                    className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] hover:bg-[#EAF3ED] cursor-pointer"
+                  >
+                    {allRevocableAdminsSelected
+                      ? `Deselect All (${revocableAdmins.length})`
+                      : `Select All (${revocableAdmins.length})`}
+                  </button>
+                  <span className="text-sm font-bold text-[#14231B] font-mono-num">
+                    {selectedAdminUids.size} selected
+                  </span>
+                </div>
+
+                {confirmBulkAdminRevoke ? (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-sm font-semibold text-[#991B1B]">
+                      Revoke {selectedAdminUids.size} admin(s)?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleBulkRevokeAdmins}
+                      disabled={bulkRevokingAdmins}
+                      className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {bulkRevokingAdmins ? 'Revoking...' : 'Yes, Revoke Selected'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAdminRevoke(false)}
+                      className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={selectedAdminUids.size === 0}
+                    onClick={() => setConfirmBulkAdminRevoke(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Revoke Selected ({selectedAdminUids.size})</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {admins.map((admin) => {
+                const isPrimary = isPrimaryAdminEmail(admin.email);
+                const canRevoke = !isPrimary && admin.uid !== currentAdminUid;
+                const isChecked = selectedAdminUids.has(admin.uid);
+                return (
+                  <div
+                    key={admin.uid}
+                    onClick={() => {
+                      if (adminSelectMode && canRevoke) toggleAdminSelection(admin.uid);
+                    }}
+                    className={`p-4 rounded-xl border flex items-center justify-between gap-4 transition-colors ${
+                      adminSelectMode && canRevoke ? 'cursor-pointer' : ''
+                    } ${
+                      isChecked
+                        ? 'bg-[#EAF3ED]/60 border-[#195E3B]'
+                        : 'bg-[#F8FBF9] border-[#DCE4DE]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {adminSelectMode && canRevoke && (
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleAdminSelection(admin.uid)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Select admin ${admin.email}`}
+                          className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#14231B]">{admin.displayName}</p>
+                        <p className="text-sm text-[#4A5D52] truncate">{admin.email}</p>
+                      </div>
+                    </div>
+                    {isPrimary ? (
+                      <span className="px-3 py-1 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold shrink-0">
+                        Primary Admin
+                      </span>
+                    ) : canRevoke ? (
+                      <button
+                        type="button"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          setActionErr(null);
+                          try {
+                            await revokeAdminAccess(admin.uid);
+                            showTempStatus(`Revoked admin access for ${admin.email}.`);
+                          } catch (err) {
+                            setActionErr(
+                              err instanceof Error ? err.message : 'Could not revoke admin access.'
+                            );
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer shrink-0"
+                      >
+                        Revoke
+                      </button>
+                    ) : (
+                      <span className="text-xs font-semibold text-[#4A5D52] shrink-0">You</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {adminInvites.length > 0 && (
+            <div className="pt-6 border-t border-[#E6ECE7] space-y-3">
+              <h2 className="text-xl font-bold text-[#14231B]">Pending Admin Invites</h2>
+              <div className="space-y-2.5">
+                {adminInvites.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="p-4 rounded-xl bg-[#F8FBF9] border border-[#DCE4DE] flex items-center justify-between gap-4"
+                  >
+                    <div>
+                      <p className="font-semibold text-[#14231B]">{inv.email}</p>
+                      <p className="text-xs text-[#4A5D52]">Waiting for first sign-in</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setActionErr(null);
+                        try {
+                          await removeAdminInvite(inv.id);
+                          showTempStatus(`Removed invite for ${inv.email}.`);
+                        } catch (err) {
+                          setActionErr(
+                            err instanceof Error ? err.message : 'Could not remove invite.'
+                          );
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 4: Diseases & Care Management (Add, Edit, Delete) */}
+      {tab === 'diseases' && (
+        <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-[#14231B]">Manage Diseases & Symptoms</h2>
+              <p className="text-sm sm:text-base text-[#4A5D52]">
+                Add new disease guidelines or edit existing disease summaries and care instructions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {customDiseases.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (diseaseSelectMode) {
+                      setDiseaseSelectMode(false);
+                      setSelectedDiseaseIds(new Set());
+                      setConfirmBulkDiseaseDelete(false);
+                    } else {
+                      setDiseaseSelectMode(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-sm sm:text-base font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    diseaseSelectMode
+                      ? 'bg-[#195E3B] border-[#195E3B] text-white'
+                      : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
+                  }`}
+                >
+                  {diseaseSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                  <span>{diseaseSelectMode ? 'Cancel Select' : 'Select'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewDisease(true);
+                  setEditingDisease({
+                    id: `disease_${Date.now()}`,
+                    name: '',
+                    causeType: 'Viral',
+                    summary: '',
+                    image: '/src/assets/images/disease_flock_coop_1795249935595.jpg',
+                    affectedAges: 'All ages',
+                    actions: ['Isolate affected birds', 'Maintain clean biosecurity'],
+                  });
+                  setActionInput('');
+                }}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-5 h-5" />
+                <span>Add New Disease</span>
+              </button>
+            </div>
+          </div>
+
+          {diseaseSelectMode && (
+            <div className="p-4 rounded-xl bg-[#F4F8F5] border border-[#C5DEC9] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllDiseases}
+                  className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] hover:bg-[#EAF3ED] cursor-pointer"
+                >
+                  {allDiseasesSelected
+                    ? `Deselect All (${customDiseases.length})`
+                    : `Select All (${customDiseases.length})`}
+                </button>
+                <span className="text-sm font-bold text-[#14231B] font-mono-num">
+                  {selectedDiseaseIds.size} selected
+                </span>
+              </div>
+
+              {confirmBulkDiseaseDelete ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-sm font-semibold text-[#991B1B]">
+                    Delete {selectedDiseaseIds.size} disease(s)?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteDiseases}
+                    disabled={bulkDeletingDiseases}
+                    className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {bulkDeletingDiseases ? 'Deleting...' : 'Yes, Delete Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDiseaseDelete(false)}
+                    className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={selectedDiseaseIds.size === 0}
+                  onClick={() => setConfirmBulkDiseaseDelete(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Selected ({selectedDiseaseIds.size})</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {customDiseases.map((d) => {
+              const isChecked = selectedDiseaseIds.has(d.id);
+              return (
+                <div
+                  key={d.id}
+                  onClick={() => {
+                    if (diseaseSelectMode) toggleDiseaseSelection(d.id);
+                  }}
+                  className={`p-6 rounded-2xl border space-y-4 flex flex-col justify-between transition-colors ${
+                    diseaseSelectMode ? 'cursor-pointer' : ''
+                  } ${
+                    isChecked
+                      ? 'bg-[#EAF3ED]/60 border-[#195E3B]'
+                      : 'bg-[#F9FBF9] border-[#DCE4DE]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-4 mb-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {diseaseSelectMode && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleDiseaseSelection(d.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`Select disease ${d.name}`}
+                            className="w-4 h-4 accent-[#195E3B] cursor-pointer rounded shrink-0"
+                          />
+                        )}
+                        <h3 className="text-lg font-bold text-[#14231B]">{d.name}</h3>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold uppercase shrink-0">
+                        {d.causeType}
+                      </span>
+                    </div>
+                    <p className="text-sm text-[#4A5D52] mb-3">{d.summary}</p>
+                    <p className="text-xs font-semibold text-[#195E3B] mb-2">Affected: {d.affectedAges}</p>
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-[#14231B]">Care Actions:</p>
+                      <ul className="list-disc list-inside text-xs text-[#4A5D52] space-y-0.5">
+                        {d.actions.slice(0, 3).map((a, i) => (
+                          <li key={i} className="truncate">{a}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-3 pt-4 border-t border-[#E2EBE5]"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsNewDisease(false);
+                        setEditingDisease({ ...d });
+                        setActionInput('');
+                      }}
+                      className="flex-1 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-white cursor-pointer"
+                    >
+                      Edit Disease
+                    </button>
+                    {confirmSingleDiseaseId === d.id ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDisease(d.id)}
+                          className="px-3 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSingleDiseaseId(null)}
+                          className="px-2.5 py-2 rounded-xl border border-[#CBD6CE] text-xs font-semibold text-[#14231B] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSingleDiseaseId(d.id)}
+                        className="p-2 rounded-xl border border-[#FDCBCE] text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                        title="Delete Disease"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Add Disease Modal */}
+      {editingDisease && (
+        <div className="fixed inset-0 z-50 bg-[#0D2E1D]/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#DCE4DE] rounded-2xl max-w-2xl w-full p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-[#DCE4DE]">
+              <h2 className="text-xl font-bold text-[#14231B]">
+                {isNewDisease ? 'Add New Disease' : `Edit: ${editingDisease.name}`}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingDisease(null)}
+                className="p-2 rounded-xl text-[#4A5D52] hover:bg-[#F2F6F3] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDisease} className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-[#14231B] mb-1.5">Disease Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editingDisease.name}
+                  onChange={(e) =>
+                    setEditingDisease({
+                      ...editingDisease,
+                      name: e.target.value,
+                      id: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '_'),
+                    })
+                  }
+                  className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold text-[#14231B] mb-1.5">Cause Type</label>
+                  <select
+                    value={editingDisease.causeType}
+                    onChange={(e) =>
+                      setEditingDisease({
+                        ...editingDisease,
+                        causeType: e.target.value as 'Viral' | 'Bacterial' | 'Parasitic',
+                      })
+                    }
+                    className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                  >
+                    <option value="Viral">Viral</option>
+                    <option value="Bacterial">Bacterial</option>
+                    <option value="Parasitic">Parasitic</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-bold text-[#14231B] mb-1.5">Affected Ages</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingDisease.affectedAges}
+                    onChange={(e) =>
+                      setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
+                    }
+                    className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-[#14231B] mb-1.5">Summary</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={editingDisease.summary}
+                  onChange={(e) =>
+                    setEditingDisease({ ...editingDisease, summary: e.target.value })
+                  }
+                  className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-[#14231B] mb-1.5">Recommended Actions (Care Steps)</label>
+                <div className="space-y-2 mb-3">
+                  {editingDisease.actions.map((act, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE]">
+                      <span className="text-sm text-[#14231B]">{idx + 1}. {act}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingDisease({
+                            ...editingDisease,
+                            actions: editingDisease.actions.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="text-xs font-semibold text-[#991B1B] hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={actionInput}
+                    onChange={(e) => setActionInput(e.target.value)}
+                    placeholder="Add a care action step..."
+                    className="flex-1 px-4 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!actionInput.trim()) return;
+                      setEditingDisease({
+                        ...editingDisease,
+                        actions: [...editingDisease.actions, actionInput.trim()],
+                      });
+                      setActionInput('');
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#195E3B] text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Add Step
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#DCE4DE]">
+                <button
+                  type="button"
+                  onClick={() => setEditingDisease(null)}
+                  className="px-5 py-2.5 rounded-xl border border-[#CBD6CE] text-base font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer"
+                >
+                  Save Disease Guidelines
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* View Diagnosis Details Modal */}
+      {selectedRecord && (
+        <div className="fixed inset-0 z-50 bg-[#0D2E1D]/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#DCE4DE] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="p-6 sm:p-8 border-b border-[#DCE4DE] flex items-center justify-between">
+              <div>
+                <span className="inline-block px-3 py-1 rounded-full bg-[#EAF3ED] text-[#195E3B] text-xs font-bold uppercase tracking-wider mb-1">
+                  {selectedRecord.ageGroup} Flock
+                </span>
+                <h2 className="text-2xl font-bold text-[#14231B]">
+                  {selectedRecord.primaryDisease}
+                </h2>
+                <p className="text-sm text-[#4A5D52] mt-0.5">
+                  Symptom Match:{' '}
+                  <strong className="font-mono-num text-[#195E3B]">
+                    {getRecordMatchPercent(
+                      selectedRecord.ageGroup,
+                      selectedRecord.selectedSymptoms,
+                      selectedRecord.primaryDisease,
+                      selectedRecord.certaintyFactor
+                    )}
+                    %
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRecord(null)}
+                className="p-2 rounded-xl text-[#4A5D52] hover:bg-[#F2F6F3] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-6">
+              <div>
+                <h3 className="text-sm font-bold text-[#14231B] uppercase tracking-wider mb-3">
+                  Observed Symptoms ({selectedRecord.selectedSymptoms.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {selectedRecord.selectedSymptoms.map((id) => {
+                    const sym = SYMPTOM_BY_ID[id];
+                    return (
+                      <div
+                        key={id}
+                        className="p-3 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE] flex items-center gap-3"
+                      >
+                        <SymptomIllustration id={id} className="w-12 h-12" />
+                        <span className="text-sm sm:text-base font-semibold text-[#14231B]">
+                          {sym ? sym.label : id}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedRecord.notes && (
+                <div className="p-4 rounded-xl bg-[#F8FAF8] border border-[#DCE4DE]">
+                  <p className="text-sm font-bold text-[#14231B] mb-1">Farmer Note</p>
+                  <p className="text-base text-[#23372C]">{selectedRecord.notes}</p>
+                </div>
+              )}
+
+              {matchedDiseaseInfo && (
+                <div className="p-4 rounded-xl bg-[#EEF6F0] border border-[#C5DEC9]">
+                  <p className="text-sm font-bold text-[#14231B] mb-2">
+                    Recommended Actions
+                  </p>
+                  <ul className="space-y-1.5 text-sm sm:text-base text-[#1E3327]">
+                    {matchedDiseaseInfo.actions.map((a, i) => (
+                      <li key={i}>
+                        {i + 1}. {a}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E6ECE7] flex flex-wrap items-center justify-between gap-3">
+              {confirmDeleteId === selectedRecord.id ? (
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-semibold text-[#991B1B]">
+                    Delete this record?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDeleteRecord}
+                    disabled={deleting}
+                    className="px-4 py-2 rounded-xl bg-[#DC2626] text-white text-sm font-semibold cursor-pointer"
+                  >
+                    {deleting ? 'Deleting...' : 'Yes, Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="px-3 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(selectedRecord.id)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Record</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedRecord(null)}
+                className="px-5 py-2.5 rounded-xl border border-[#CBD6CE] text-base font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

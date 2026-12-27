@@ -1,0 +1,6 @@
+{
+  "name": "PoultryDiag — Chicken Disease Diagnosis System",
+  "description": "An easy-to-use visual chicken disease diagnosis expert system with illustrated symptoms, certainty factor reasoning, disease care guides, and personal diagnosis history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
