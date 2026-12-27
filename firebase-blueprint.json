@@ -40,6 +40,7 @@
         "email": { "type": "string", "maxLength": 150 },
         "displayName": { "type": "string", "maxLength": 100 },
         "addedBy": { "type": "string", "maxLength": 64 },
+        "inviteId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string" }
       },
       "required": ["uid", "email"]

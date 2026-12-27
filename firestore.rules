@@ -2,16 +2,35 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global catch-all deny rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string;
+    }
+
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isAdmin() {
-      return isSignedIn() && (
+      return hasVerifiedEmail() && (
         request.auth.token.email.lower() == '2026124639@student.uitm.edu.my' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -21,34 +40,195 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    match /{document=**} {
-      allow read, write: if false;
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'largeTextPreferred', 'createdAt']) &&
+        data.uid is string && data.uid.size() > 0 && data.uid.size() <= 64 &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() <= 150 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        (!('largeTextPreferred' in data) || data.largeTextPreferred is bool);
+    }
+
+    function isValidDiagnosis(data) {
+      return data.keys().hasAll(['id', 'userId', 'primaryDisease', 'certaintyFactor']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'ageGroup', 'selectedSymptoms',
+          'primaryDisease', 'certaintyFactor', 'firedRules', 'notes', 'createdAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 80 &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 64 &&
+        data.primaryDisease is string && data.primaryDisease.size() > 0 && data.primaryDisease.size() <= 120 &&
+        (data.certaintyFactor is int || data.certaintyFactor is float) &&
+        data.certaintyFactor >= 0 && data.certaintyFactor <= 100 &&
+        (!('ageGroup' in data) || data.ageGroup in ['chick', 'young', 'adult']) &&
+        (!('selectedSymptoms' in data) || (
+          data.selectedSymptoms is list &&
+          data.selectedSymptoms.size() <= 60 &&
+          (data.selectedSymptoms.size() == 0 || data.selectedSymptoms[0] is string)
+        )) &&
+        (!('firedRules' in data) || (
+          data.firedRules is list &&
+          data.firedRules.size() <= 60 &&
+          (data.firedRules.size() == 0 || data.firedRules[0] is string)
+        )) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'inviteId', 'createdAt']) &&
+        data.uid is string && data.uid.size() > 0 && data.uid.size() <= 64 &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 64)) &&
+        (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128));
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['id', 'email']) &&
+        data.keys().hasOnly(['id', 'email', 'addedBy', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
+        (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 64));
+    }
+
+    function isValidDisease(data) {
+      return data.keys().hasAll(['id', 'name', 'causeType']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 80 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.causeType in ['Viral', 'Bacterial', 'Parasitic'] &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 500)) &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 500)) &&
+        (!('affectedAges' in data) || (data.affectedAges is string && data.affectedAges.size() <= 150)) &&
+        (!('actions' in data) || (
+          data.actions is list &&
+          data.actions.size() <= 30 &&
+          (data.actions.size() == 0 || data.actions[0] is string)
+        )) &&
+        (!('symptoms' in data) || (
+          data.symptoms is list &&
+          data.symptoms.size() <= 60 &&
+          (data.symptoms.size() == 0 || data.symptoms[0] is string)
+        ));
     }
 
     match /users/{userId} {
-      allow get: if isOwner(userId) || isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isOwner(userId) && request.resource.data.uid == userId;
-      allow update: if isOwner(userId) && request.resource.data.uid == resource.data.uid;
-      allow delete: if isOwner(userId) || isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'largeTextPreferred', 'photoURL']))
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
       match /diagnoses/{diagnosisId} {
-        allow read, write: if isOwner(userId) || isAdmin();
+        allow get: if isValidId(userId) && isValidId(diagnosisId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) &&
+          isValidId(diagnosisId) &&
+          isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          isValidDiagnosis(incoming()) &&
+          incoming().userId == userId &&
+          incoming().id == diagnosisId &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(diagnosisId) &&
+          isValidDiagnosis(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['notes']))
+          );
+        allow delete: if isValidId(userId) && isValidId(diagnosisId) && (isOwner(userId) || isAdmin());
       }
     }
 
+    // Collection group rule for admin dashboard across all users' diagnoses
+    match /{path=**}/diagnoses/{diagnosisId} {
+      allow read: if isAdmin();
+    }
+
     match /admins/{uid} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        hasVerifiedEmail() &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            isOwner(uid) &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            'inviteId' in incoming() &&
+            incoming().inviteId is string &&
+            isValidId(incoming().inviteId) &&
+            exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email.lower() == request.auth.token.email.lower()
+          )
+        );
+      allow update: if isValidId(uid) &&
+        isAdmin() &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'addedBy', 'inviteId']);
+      allow delete: if isValidId(uid) && (isAdmin() || isOwner(uid));
     }
 
     match /admin_invites/{inviteId} {
-      allow read, write: if isAdmin();
+      allow get: if isValidId(inviteId) && (
+        isAdmin() ||
+        (hasVerifiedEmail() && existing().email.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin() || (
+        hasVerifiedEmail() && existing().email == request.auth.token.email.lower()
+      );
+      allow create: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().id == inviteId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(inviteId) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'addedBy']);
+      allow delete: if isValidId(inviteId) && (
+        isAdmin() ||
+        (hasVerifiedEmail() && existing().email.lower() == request.auth.token.email.lower())
+      );
     }
 
     match /diseases/{diseaseId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(diseaseId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(diseaseId) &&
+        isAdmin() &&
+        isValidDisease(incoming()) &&
+        incoming().id == diseaseId;
+      allow update: if isValidId(diseaseId) &&
+        isAdmin() &&
+        isValidDisease(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms'
+        ]);
+      allow delete: if isValidId(diseaseId) && isAdmin();
     }
   }
 }

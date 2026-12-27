@@ -119,15 +119,18 @@ export async function signOutUser(): Promise<void> {
 
 export async function ensureUserProfile(firebaseUser: User): Promise<UserProfileData> {
   const userRef = doc(db, 'users', firebaseUser.uid);
+  const safeName = (firebaseUser.displayName || 'Farmer').trim().slice(0, 100) || 'Farmer';
+  const safeEmail = (firebaseUser.email || '').trim().slice(0, 150);
+  const safePhoto = (firebaseUser.photoURL || '').trim().slice(0, 500);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const data = snap.data();
       return {
         uid: firebaseUser.uid,
-        displayName: data.displayName || firebaseUser.displayName || 'Farmer',
-        email: firebaseUser.email || '',
-        photoURL: data.photoURL || firebaseUser.photoURL || '',
+        displayName: data.displayName || safeName,
+        email: safeEmail,
+        photoURL: data.photoURL || safePhoto,
         largeTextPreferred: Boolean(data.largeTextPreferred),
         createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
       };
@@ -135,9 +138,9 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
 
     const defaultProfile: UserProfileData = {
       uid: firebaseUser.uid,
-      displayName: firebaseUser.displayName || 'Farmer',
-      email: firebaseUser.email || '',
-      photoURL: firebaseUser.photoURL || '',
+      displayName: safeName,
+      email: safeEmail,
+      photoURL: safePhoto,
       largeTextPreferred: false,
       createdAt: new Date(),
     };
@@ -167,21 +170,30 @@ export async function checkIsAdmin(firebaseUser: User, displayName?: string): Pr
     const snap = await getDoc(adminRef);
     if (snap.exists()) return true;
 
-    // Check invite
+    // Check invite for this user's own email; never block standard sign-in if invite lookup fails
     if (email) {
-      const inviteRef = doc(db, 'admin_invites', email.replace(/[^a-z0-9_-]/g, '_'));
-      const invSnap = await getDoc(inviteRef);
-      if (invSnap.exists()) {
-        const invData = invSnap.data();
-        await setDoc(adminRef, {
-          uid: firebaseUser.uid,
-          email,
-          displayName: displayName || firebaseUser.displayName || 'Admin',
-          addedBy: invData.addedBy || 'system',
-          createdAt: serverTimestamp(),
-        });
-        await deleteDoc(inviteRef);
-        return true;
+      try {
+        const inviteQuery = query(
+          collection(db, 'admin_invites'),
+          where('email', '==', email)
+        );
+        const invSnap = await getDocs(inviteQuery);
+        if (!invSnap.empty) {
+          const invDoc = invSnap.docs[0];
+          const invData = invDoc.data();
+          await setDoc(adminRef, {
+            uid: firebaseUser.uid,
+            email,
+            displayName: (displayName || firebaseUser.displayName || 'Admin').slice(0, 100),
+            addedBy: String(invData.addedBy || 'system').slice(0, 64),
+            inviteId: invDoc.id,
+            createdAt: serverTimestamp(),
+          });
+          await deleteDoc(invDoc.ref);
+          return true;
+        }
+      } catch (inviteErr) {
+        console.warn('Admin invite check skipped:', inviteErr);
       }
     }
     return false;
@@ -220,7 +232,11 @@ export async function deleteOwnAccount(): Promise<void> {
       await deleteDoc(d.ref);
     }
     await deleteDoc(doc(db, 'users', uid));
-    await deleteDoc(doc(db, 'admins', uid));
+    try {
+      await deleteDoc(doc(db, 'admins', uid));
+    } catch {
+      // Ignore if user does not have an admin document
+    }
     await deleteUser(currentUser);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
