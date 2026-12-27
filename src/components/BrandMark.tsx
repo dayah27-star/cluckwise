@@ -37,7 +37,7 @@ export const BrandMark: React.FC<{ className?: string }> = ({
         alt={logo.alt || APP_BRANDING.appName}
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
-        className={`${className} rounded-xl object-cover shrink-0`}
+        className={`${className} rounded-xl object-contain bg-white p-0.5 shrink-0`}
       />
     );
   }

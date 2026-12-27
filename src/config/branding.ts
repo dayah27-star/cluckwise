@@ -37,11 +37,7 @@ export type AppLogoConfig =
 export const APP_BRANDING: {
   appName: string;
   tagline: string;
-  logo: {
-  type: 'image',
-  src: '/custom-icons/CluckWise Logo.jpeg',
-  alt: 'CluckWise Logo',
-},
+  logo: AppLogoConfig;
   heroImage: string;
   diseaseImages: Partial<Record<string, string>>;
 } = {
@@ -58,7 +54,9 @@ export const APP_BRANDING: {
    *   logo: { type: 'lucide', iconName: 'Stethoscope', color: '#FFFFFF' },
    */
   logo: {
-    type: 'default',
+    type: 'image',
+    src: '/custom-icons/CluckWise%20Logo.jpeg',
+    alt: 'CluckWise Logo',
   },
 
   /** Main hero photo on the Dashboard and Login screen */
