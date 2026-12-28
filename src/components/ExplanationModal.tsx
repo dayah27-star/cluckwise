@@ -191,6 +191,59 @@ export const ExplanationModal: React.FC<ExplanationModalProps> = ({
                   </p>
                 </div>
               </div>
+
+              {(() => {
+                const missingCFLabels = Array.from(
+                  new Set(
+                    score.firedRules.flatMap((rule) =>
+                      rule.symptomWeights
+                        .filter((w) => rule.matchedSymptoms.includes(w.id) && w.cf === null)
+                        .map((w) => w.label)
+                    )
+                  )
+                );
+
+                return (
+                  <div className="p-5 rounded-xl bg-[#EEF6F0] border border-[#C5DEC9] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-base font-bold text-[#14231B]">
+                        Certainty Factor (CF) Calculation
+                      </h4>
+                      <span className="font-mono-num text-sm sm:text-base font-bold text-[#195E3B]">
+                        {score.hasPublishedCF && score.certaintyDecimal !== null
+                          ? `Combined CF = ${score.certaintyDecimal.toFixed(2)} (${score.certaintyPercent}%)`
+                          : 'No published CF (—)'}
+                      </span>
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-[#34463C] leading-relaxed">
+                      Symptom Match % measures how many known signs were observed, while CF combines expert weights from S2/S6 using{' '}
+                      <span className="font-mono-num font-semibold">
+                        CF_combined = CF₁ + CF₂ × (1 − CF₁)
+                      </span>{' '}
+                      to weight key signs and break ties.
+                    </p>
+
+                    <div className="space-y-1 text-sm font-mono-num text-[#1F3A2B] bg-white/80 border border-[#D4E6DA] rounded-xl p-3.5">
+                      {score.cfSteps.map((stepText, idx) => (
+                        <p key={idx}>
+                          {idx + 1}. {stepText}
+                        </p>
+                      ))}
+                    </div>
+
+                    {missingCFLabels.length > 0 && (
+                      <p className="text-xs text-[#4A5D52]">
+                        Observed signs without published CF weight in S2/S6 (excluded from CF math):{' '}
+                        <span className="font-medium text-[#23372C]">
+                          {missingCFLabels.join(', ')}
+                        </span>
+                        .
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           ) : tab === 'backward' ? (
             <div className="space-y-6">
