@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   CheckSquare,
   ClipboardList,
   Plus,
@@ -14,9 +15,13 @@ import {
 } from 'lucide-react';
 import {
   DISEASES,
-  type DiseaseInfo,
+  SYMPTOMS,
   SYMPTOM_BY_ID,
+  getDiseaseSymptoms,
   getRecordMatchPercent,
+  mergeDiseasesWithCustom,
+  resolveDiseaseSymptoms,
+  type DiseaseInfo,
 } from '../data/poultryKnowledgeBase';
 import {
   addAdminByEmail,
@@ -59,6 +64,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [tab, setTab] = useState<'diagnoses' | 'users' | 'admins' | 'diseases'>('diagnoses');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterUserId, setFilterUserId] = useState<string>('all');
+  const [filterStartDate, setFilterStartDate] = useState('');
+  const [filterEndDate, setFilterEndDate] = useState('');
+  const [diagSortOrder, setDiagSortOrder] = useState<'recent' | 'oldest'>('recent');
   const [selectedRecord, setSelectedRecord] = useState<SavedDiagnosisRecord | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -99,16 +107,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingDisease, setEditingDisease] = useState<DiseaseInfo | null>(null);
   const [isNewDisease, setIsNewDisease] = useState(false);
   const [actionInput, setActionInput] = useState('');
+  const [selectedStandardSymptomId, setSelectedStandardSymptomId] = useState('');
+  const [customSymptomLabel, setCustomSymptomLabel] = useState('');
+  const [customSymptomDesc, setCustomSymptomDesc] = useState('');
+  const [editingSymptomIdx, setEditingSymptomIdx] = useState<number | null>(null);
+  const [editingSymptomDraft, setEditingSymptomDraft] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = subscribeCustomDiseases(
       (items) => {
-        const map = new Map<string, DiseaseInfo>();
-        for (const d of DISEASES) map.set(d.id, d);
-        for (const d of items) map.set(d.id, d);
-        setCustomDiseases(Array.from(map.values()));
+        setCustomDiseases(mergeDiseasesWithCustom(items));
       },
       () => {}
     );
@@ -159,8 +169,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const filteredDiagnoses = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return allDiagnoses.filter((rec) => {
+    const startBound = filterStartDate ? new Date(`${filterStartDate}T00:00:00`).getTime() : null;
+    const endBound = filterEndDate ? new Date(`${filterEndDate}T23:59:59.999`).getTime() : null;
+
+    const filtered = allDiagnoses.filter((rec) => {
       if (filterUserId !== 'all' && rec.userId !== filterUserId) return false;
+      if (startBound !== null || endBound !== null) {
+        if (!rec.createdAt) return false;
+        const recTime = new Date(rec.createdAt).getTime();
+        if (Number.isNaN(recTime)) return false;
+        if (startBound !== null && recTime < startBound) return false;
+        if (endBound !== null && recTime > endBound) return false;
+      }
       if (!q) return true;
       const owner = userById.get(rec.userId);
       const ownerText = `${owner?.displayName || ''} ${owner?.email || ''}`.toLowerCase();
@@ -175,7 +195,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
         rec.notes.toLowerCase().includes(q)
       );
     });
-  }, [allDiagnoses, filterUserId, searchTerm, userById]);
+
+    const getRecTime = (rec: SavedDiagnosisRecord) => {
+      if (!rec.createdAt) return 0;
+      const t = new Date(rec.createdAt).getTime();
+      return Number.isNaN(t) ? 0 : t;
+    };
+
+    return [...filtered].sort((a, b) =>
+      diagSortOrder === 'recent' ? getRecTime(b) - getRecTime(a) : getRecTime(a) - getRecTime(b)
+    );
+  }, [allDiagnoses, diagSortOrder, filterEndDate, filterStartDate, filterUserId, searchTerm, userById]);
+
+  const filteredDiseases = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return customDiseases;
+    return customDiseases.filter((d) => {
+      const signsText = resolveDiseaseSymptoms(d)
+        .map((s) => `${s.label} ${s.plainDescription}`)
+        .join(' ')
+        .toLowerCase();
+      return (
+        d.name.toLowerCase().includes(q) ||
+        d.causeType.toLowerCase().includes(q) ||
+        d.affectedAges.toLowerCase().includes(q) ||
+        d.summary.toLowerCase().includes(q) ||
+        d.actions.some((a) => a.toLowerCase().includes(q)) ||
+        signsText.includes(q)
+      );
+    });
+  }, [customDiseases, searchTerm]);
 
   const filteredUsers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -340,14 +389,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const allDiseasesSelected =
-    customDiseases.length > 0 &&
-    customDiseases.every((d) => selectedDiseaseIds.has(d.id));
+    filteredDiseases.length > 0 &&
+    filteredDiseases.every((d) => selectedDiseaseIds.has(d.id));
 
   const toggleSelectAllDiseases = () => {
     if (allDiseasesSelected) {
       setSelectedDiseaseIds(new Set());
     } else {
-      setSelectedDiseaseIds(new Set(customDiseases.map((d) => d.id)));
+      setSelectedDiseaseIds(new Set(filteredDiseases.map((d) => d.id)));
     }
     setConfirmBulkDiseaseDelete(false);
   };
@@ -408,14 +457,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const resetDiseaseModalExtras = () => {
+    setActionInput('');
+    setSelectedStandardSymptomId('');
+    setCustomSymptomLabel('');
+    setCustomSymptomDesc('');
+    setEditingSymptomIdx(null);
+    setEditingSymptomDraft('');
+  };
+
   const handleSaveDisease = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingDisease) return;
     setActionErr(null);
+    const sanitizedId =
+      editingDisease.id
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 80) || `disease_${Date.now()}`;
+
+    const sanitizedDisease: DiseaseInfo = {
+      ...editingDisease,
+      id: sanitizedId,
+      name: editingDisease.name.trim().slice(0, 120),
+      affectedAges: editingDisease.affectedAges.trim().slice(0, 150) || 'All ages',
+      summary: editingDisease.summary.trim().slice(0, 500),
+      image: (editingDisease.image || '/src/assets/images/disease_flock_coop_1795249935595.jpg').slice(0, 500),
+      actions: editingDisease.actions
+        .map((a) => a.trim())
+        .filter(Boolean)
+        .slice(0, 30),
+      symptoms: (editingDisease.symptoms || [])
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 60),
+    };
+
     try {
-      await saveCustomDisease(editingDisease);
+      await saveCustomDisease(sanitizedDisease);
       setEditingDisease(null);
-      showTempStatus('Disease and care instructions updated successfully.');
+      resetDiseaseModalExtras();
+      showTempStatus('Disease, symptoms, and care instructions updated (live in Disease Info).');
     } catch (err) {
       setActionErr(err instanceof Error ? err.message : 'Could not save disease.');
     }
@@ -540,57 +623,140 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* Tab 1: Diagnoses */}
       {tab === 'diagnoses' && (
         <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#4A5D52]" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search disease, symptoms, notes, or user..."
-                className="w-full pl-12 pr-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
-              />
+          <div className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="relative flex-1 max-w-md">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#4A5D52]" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search disease, symptoms, notes, or user..."
+                  className="w-full pl-12 pr-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor="filter-farmer" className="text-sm font-bold text-[#14231B] whitespace-nowrap">
+                  Filter Farmer:
+                </label>
+                <select
+                  id="filter-farmer"
+                  value={filterUserId}
+                  onChange={(e) => setFilterUserId(e.target.value)}
+                  className="px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                >
+                  <option value="all">All Farmers ({allUsers.length})</option>
+                  {allUsers.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName} ({u.email})
+                    </option>
+                  ))}
+                </select>
+
+                {filteredDiagnoses.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (diagSelectMode) {
+                        setDiagSelectMode(false);
+                        setSelectedDiagKeys(new Set());
+                        setConfirmBulkDiagDelete(false);
+                      } else {
+                        setDiagSelectMode(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      diagSelectMode
+                        ? 'bg-[#195E3B] border-[#195E3B] text-white'
+                        : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
+                    }`}
+                  >
+                    {diagSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                    <span>{diagSelectMode ? 'Cancel Select' : 'Select'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <label htmlFor="filter-farmer" className="text-sm font-bold text-[#14231B] whitespace-nowrap">
-                Filter Farmer:
-              </label>
-              <select
-                id="filter-farmer"
-                value={filterUserId}
-                onChange={(e) => setFilterUserId(e.target.value)}
-                className="px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
-              >
-                <option value="all">All Farmers ({allUsers.length})</option>
-                {allUsers.map((u) => (
-                  <option key={u.uid} value={u.uid}>
-                    {u.displayName} ({u.email})
-                  </option>
-                ))}
-              </select>
+            {/* Date Filter Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#EAEFEB]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#14231B]">
+                  <Calendar className="w-4 h-4 text-[#195E3B]" />
+                  <span>Filter Date:</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="diag-start-date" className="text-xs font-semibold text-[#4A5D52]">
+                    From
+                  </label>
+                  <input
+                    id="diag-start-date"
+                    type="date"
+                    value={filterStartDate}
+                    onChange={(e) => setFilterStartDate(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="diag-end-date" className="text-xs font-semibold text-[#4A5D52]">
+                    To
+                  </label>
+                  <input
+                    id="diag-end-date"
+                    type="date"
+                    value={filterEndDate}
+                    onChange={(e) => setFilterEndDate(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                  />
+                </div>
+                {(filterStartDate || filterEndDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterStartDate('');
+                      setFilterEndDate('');
+                    }}
+                    className="px-3 py-2 rounded-xl border border-[#CBD6CE] text-xs font-semibold text-[#4A5D52] hover:bg-[#F2F6F3] hover:text-[#14231B] cursor-pointer"
+                  >
+                    Clear Dates
+                  </button>
+                )}
 
-              {filteredDiagnoses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (diagSelectMode) {
-                      setDiagSelectMode(false);
-                      setSelectedDiagKeys(new Set());
-                      setConfirmBulkDiagDelete(false);
-                    } else {
-                      setDiagSelectMode(true);
-                    }
-                  }}
-                  className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    diagSelectMode
-                      ? 'bg-[#195E3B] border-[#195E3B] text-white'
-                      : 'border-[#CBD6CE] bg-white text-[#14231B] hover:bg-[#F2F6F3]'
-                  }`}
+                <div
+                  className="inline-flex items-center rounded-xl border border-[#CBD6CE] bg-[#F2F6F3] p-0.5"
+                  role="group"
+                  aria-label="Sort diagnoses by date"
                 >
-                  {diagSelectMode ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-                  <span>{diagSelectMode ? 'Cancel Select' : 'Select'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setDiagSortOrder('recent')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      diagSortOrder === 'recent'
+                        ? 'bg-[#195E3B] text-white'
+                        : 'text-[#4A5D52] hover:text-[#14231B]'
+                    }`}
+                  >
+                    Recent First
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDiagSortOrder('oldest')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      diagSortOrder === 'oldest'
+                        ? 'bg-[#195E3B] text-white'
+                        : 'text-[#4A5D52] hover:text-[#14231B]'
+                    }`}
+                  >
+                    Oldest First
+                  </button>
+                </div>
+              </div>
+
+              {(searchTerm.trim() || filterUserId !== 'all' || filterStartDate || filterEndDate) && (
+                <p className="text-xs sm:text-sm font-semibold text-[#4A5D52] font-mono-num">
+                  Showing {filteredDiagnoses.length} of {allDiagnoses.length} records
+                </p>
               )}
             </div>
           </div>
@@ -666,10 +832,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <p className="text-base font-semibold">No diagnosis records found.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[#DCE4DE] text-xs font-bold text-[#4A5D52] uppercase tracking-wider">
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#56695E] sm:hidden">
+                ← Swipe left or right on the table to see all details →
+              </p>
+              <div className="w-full overflow-x-auto touch-pan-x pb-2">
+                <table className="w-full min-w-[760px] text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#DCE4DE] text-xs font-bold text-[#4A5D52] uppercase tracking-wider whitespace-nowrap">
                     {diagSelectMode && (
                       <th className="py-3.5 pl-3 pr-2 w-10">
                         <input
@@ -762,6 +932,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>
@@ -1226,8 +1397,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     image: '/src/assets/images/disease_flock_coop_1795249935595.jpg',
                     affectedAges: 'All ages',
                     actions: ['Isolate affected birds', 'Maintain clean biosecurity'],
+                    symptoms: [],
                   });
-                  setActionInput('');
+                  resetDiseaseModalExtras();
                 }}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer whitespace-nowrap"
               >
@@ -1235,6 +1407,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <span>Add New Disease</span>
               </button>
             </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#4A5D52]" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search disease name, symptoms, or care steps..."
+                aria-label="Search diseases and care"
+                className="w-full pl-12 pr-10 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Clear disease search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#4A5D52] hover:text-[#14231B] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            {searchTerm.trim() && (
+              <p className="text-xs sm:text-sm font-semibold text-[#4A5D52] font-mono-num">
+                Showing {filteredDiseases.length} of {customDiseases.length} diseases
+              </p>
+            )}
           </div>
 
           {diseaseSelectMode && (
@@ -1246,8 +1447,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white text-sm font-semibold text-[#14231B] hover:bg-[#EAF3ED] cursor-pointer"
                 >
                   {allDiseasesSelected
-                    ? `Deselect All (${customDiseases.length})`
-                    : `Select All (${customDiseases.length})`}
+                    ? `Deselect All (${filteredDiseases.length})`
+                    : `Select All (${filteredDiseases.length})`}
                 </button>
                 <span className="text-sm font-bold text-[#14231B] font-mono-num">
                   {selectedDiseaseIds.size} selected
@@ -1289,8 +1490,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           )}
 
+          {filteredDiseases.length === 0 ? (
+            <div className="py-12 text-center text-[#4A5D52] bg-[#F9FBF9] rounded-2xl border border-dashed border-[#CBD6CE]">
+              <p className="text-base font-semibold">No diseases matched "{searchTerm}".</p>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {customDiseases.map((d) => {
+            {filteredDiseases.map((d) => {
               const isChecked = selectedDiseaseIds.has(d.id);
               return (
                 <div
@@ -1326,7 +1532,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </span>
                     </div>
                     <p className="text-sm text-[#4A5D52] mb-3">{d.summary}</p>
-                    <p className="text-xs font-semibold text-[#195E3B] mb-2">Affected: {d.affectedAges}</p>
+                    <p className="text-xs font-semibold text-[#195E3B] mb-2">
+                      Affected: {d.affectedAges} · {resolveDiseaseSymptoms(d).length} warning signs
+                    </p>
                     <div className="space-y-1">
                       <p className="text-xs font-bold text-[#14231B]">Care Actions:</p>
                       <ul className="list-disc list-inside text-xs text-[#4A5D52] space-y-0.5">
@@ -1345,8 +1553,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="button"
                       onClick={() => {
                         setIsNewDisease(false);
-                        setEditingDisease({ ...d });
-                        setActionInput('');
+                        setEditingDisease({
+                          ...d,
+                          actions: [...d.actions],
+                          symptoms: Array.isArray(d.symptoms)
+                            ? [...d.symptoms]
+                            : getDiseaseSymptoms(d.id).map((s) => s.id),
+                        });
+                        resetDiseaseModalExtras();
                       }}
                       className="flex-1 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-white cursor-pointer"
                     >
@@ -1384,6 +1598,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               );
             })}
           </div>
+          )}
         </div>
       )}
 
@@ -1404,20 +1619,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveDisease} className="space-y-4">
+            <form onSubmit={handleSaveDisease} className="space-y-5">
               <div>
                 <label className="block text-sm font-bold text-[#14231B] mb-1.5">Disease Name</label>
                 <input
                   type="text"
                   required
+                  maxLength={120}
                   value={editingDisease.name}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextName = e.target.value;
                     setEditingDisease({
                       ...editingDisease,
-                      name: e.target.value,
-                      id: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '_'),
-                    })
-                  }
+                      name: nextName,
+                      id: isNewDisease
+                        ? nextName
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '_')
+                            .replace(/^_+|_+$/g, '')
+                            .slice(0, 80) || editingDisease.id
+                        : editingDisease.id,
+                    });
+                  }}
                   className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
                 />
               </div>
@@ -1445,6 +1668,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <input
                     type="text"
                     required
+                    maxLength={150}
                     value={editingDisease.affectedAges}
                     onChange={(e) =>
                       setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
@@ -1459,6 +1683,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <textarea
                   required
                   rows={3}
+                  maxLength={500}
                   value={editingDisease.summary}
                   onChange={(e) =>
                     setEditingDisease({ ...editingDisease, summary: e.target.value })
@@ -1467,7 +1692,192 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
 
-              <div>
+              {/* Warning Signs / Symptoms Editor */}
+              <div className="pt-2 border-t border-[#EAEFEB] space-y-3">
+                <div>
+                  <label className="block text-sm font-bold text-[#14231B]">
+                    Common Warning Signs / Symptoms ({(editingDisease.symptoms || []).length})
+                  </label>
+                  <p className="text-xs text-[#4A5D52]">
+                    Changes here appear on the Disease Information page. You can add existing visual signs, add custom signs, or edit existing ones.
+                  </p>
+                </div>
+
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {(editingDisease.symptoms || []).length === 0 ? (
+                    <p className="text-xs text-[#56695E] p-3 rounded-xl bg-[#F7FAF8] border border-dashed border-[#CBD6CE]">
+                      No symptoms listed yet. Add from the list below or type a custom symptom.
+                    </p>
+                  ) : (
+                    (editingDisease.symptoms || []).map((entry, idx) => {
+                      const std = SYMPTOM_BY_ID[entry];
+                      const isEditingThis = editingSymptomIdx === idx;
+                      return (
+                        <div
+                          key={`${entry}-${idx}`}
+                          className="p-2.5 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE] space-y-2"
+                        >
+                          {isEditingThis ? (
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={editingSymptomDraft}
+                                onChange={(e) => setEditingSymptomDraft(e.target.value)}
+                                placeholder="Symptom label — short description"
+                                className="flex-1 px-3 py-2 rounded-lg border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                              />
+                              <div className="flex gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cleaned = editingSymptomDraft.trim();
+                                    if (!cleaned) return;
+                                    const next = [...(editingDisease.symptoms || [])];
+                                    next[idx] = cleaned;
+                                    setEditingDisease({ ...editingDisease, symptoms: next });
+                                    setEditingSymptomIdx(null);
+                                    setEditingSymptomDraft('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-[#195E3B] text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  Update
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingSymptomIdx(null);
+                                    setEditingSymptomDraft('');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg border border-[#CBD6CE] bg-white text-xs font-semibold text-[#14231B] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[#14231B]">
+                                  {std ? std.label : entry.split(' — ')[0]}
+                                </p>
+                                <p className="text-xs text-[#4A5D52]">
+                                  {std
+                                    ? std.plainDescription
+                                    : entry.split(' — ').slice(1).join(' — ') || 'Custom symptom'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingSymptomIdx(idx);
+                                    setEditingSymptomDraft(
+                                      std ? `${std.label} — ${std.plainDescription}` : entry
+                                    );
+                                  }}
+                                  className="text-xs font-semibold text-[#195E3B] hover:underline cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDisease({
+                                      ...editingDisease,
+                                      symptoms: (editingDisease.symptoms || []).filter((_, i) => i !== idx),
+                                    });
+                                    if (editingSymptomIdx === idx) {
+                                      setEditingSymptomIdx(null);
+                                      setEditingSymptomDraft('');
+                                    }
+                                  }}
+                                  className="text-xs font-semibold text-[#991B1B] hover:underline cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Add existing symptom from catalog */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={selectedStandardSymptomId}
+                    onChange={(e) => setSelectedStandardSymptomId(e.target.value)}
+                    aria-label="Choose a standard symptom"
+                    className="flex-1 px-3 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                  >
+                    <option value="">Select existing symptom with picture...</option>
+                    {SYMPTOMS.filter((s) => !(editingDisease.symptoms || []).includes(s.id)).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedStandardSymptomId}
+                    onClick={() => {
+                      if (!selectedStandardSymptomId) return;
+                      const current = editingDisease.symptoms || [];
+                      if (!current.includes(selectedStandardSymptomId)) {
+                        setEditingDisease({
+                          ...editingDisease,
+                          symptoms: [...current, selectedStandardSymptomId],
+                        });
+                      }
+                      setSelectedStandardSymptomId('');
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#EAF3ED] hover:bg-[#D5EADB] disabled:opacity-45 text-[#195E3B] text-sm font-semibold cursor-pointer shrink-0"
+                  >
+                    Add Sign
+                  </button>
+                </div>
+
+                {/* Add custom symptom */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={customSymptomLabel}
+                    onChange={(e) => setCustomSymptomLabel(e.target.value)}
+                    placeholder="Or type custom symptom..."
+                    className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                  />
+                  <input
+                    type="text"
+                    value={customSymptomDesc}
+                    onChange={(e) => setCustomSymptomDesc(e.target.value)}
+                    placeholder="Short description (optional)"
+                    className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customSymptomLabel.trim()}
+                    onClick={() => {
+                      const label = customSymptomLabel.trim();
+                      if (!label) return;
+                      const desc = customSymptomDesc.trim();
+                      const formatted = desc ? `${label} — ${desc}` : label;
+                      setEditingDisease({
+                        ...editingDisease,
+                        symptoms: [...(editingDisease.symptoms || []), formatted],
+                      });
+                      setCustomSymptomLabel('');
+                      setCustomSymptomDesc('');
+                    }}
+                    className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-[#195E3B] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#EAEFEB]">
                 <label className="block text-sm font-bold text-[#14231B] mb-1.5">Recommended Actions (Care Steps)</label>
                 <div className="space-y-2 mb-3">
                   {editingDisease.actions.map((act, idx) => (
@@ -1481,7 +1891,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             actions: editingDisease.actions.filter((_, i) => i !== idx),
                           })
                         }
-                        className="text-xs font-semibold text-[#991B1B] hover:underline"
+                        className="text-xs font-semibold text-[#991B1B] hover:underline cursor-pointer shrink-0"
                       >
                         Remove
                       </button>
@@ -1516,7 +1926,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#DCE4DE]">
                 <button
                   type="button"
-                  onClick={() => setEditingDisease(null)}
+                  onClick={() => {
+                    setEditingDisease(null);
+                    resetDiseaseModalExtras();
+                  }}
                   className="px-5 py-2.5 rounded-xl border border-[#CBD6CE] text-base font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
                 >
                   Cancel

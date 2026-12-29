@@ -7,8 +7,9 @@ interface TopBarProps {
   activeView: AppView;
   profile: UserProfileData;
   largeText: boolean;
+  sidebarOpen: boolean;
   onToggleLargeText: () => void;
-  onOpenMobileMenu: () => void;
+  onOpenMenu: () => void;
   onOpenProfile: () => void;
 }
 
@@ -25,21 +26,25 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeView,
   profile,
   largeText,
+  sidebarOpen,
   onToggleLargeText,
-  onOpenMobileMenu,
+  onOpenMenu,
   onOpenProfile,
 }) => {
   return (
     <header className="bg-white border-b border-[#DCE4DE] px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4 no-print">
       <div className="flex items-center gap-3 min-w-0">
-        <button
-          type="button"
-          onClick={onOpenMobileMenu}
-          className="lg:hidden p-2.5 rounded-xl border border-[#DCE4DE] text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
-          aria-label="Open menu"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            className="p-2.5 rounded-xl border border-[#DCE4DE] text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
+            aria-label="Open menu"
+            title="Open side panel"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
         <h2 className="text-lg sm:text-xl font-bold text-[#14231B] truncate">
           {VIEW_TITLES[activeView]}
         </h2>

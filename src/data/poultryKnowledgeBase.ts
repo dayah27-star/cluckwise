@@ -40,6 +40,7 @@ export interface DiseaseInfo {
   image: string;
   affectedAges: string;
   actions: string[];
+  symptoms?: string[];
 }
 
 export interface ExpertRule {
@@ -1426,6 +1427,34 @@ export function getDiseaseSymptoms(diseaseId: string): SymptomItem[] {
   }
   return Array.from(ids)
     .map((id) => SYMPTOM_BY_ID[id])
+    .filter((item): item is SymptomItem => Boolean(item));
+}
+
+export function mergeDiseasesWithCustom(customItems: DiseaseInfo[]): DiseaseInfo[] {
+  const map = new Map<string, DiseaseInfo>();
+  for (const d of DISEASES) map.set(d.id, d);
+  for (const d of customItems) map.set(d.id, d);
+  return Array.from(map.values());
+}
+
+export function resolveDiseaseSymptoms(disease: DiseaseInfo): SymptomItem[] {
+  if (!Array.isArray(disease.symptoms)) {
+    return getDiseaseSymptoms(disease.id);
+  }
+  return disease.symptoms
+    .map((entry) => {
+      if (SYMPTOM_BY_ID[entry]) return SYMPTOM_BY_ID[entry];
+      const [rawLabel, ...rest] = entry.split(' — ');
+      const label = rawLabel.trim();
+      if (!label) return null;
+      return {
+        id: entry,
+        category: 'general_sign' as SymptomCategoryId,
+        label,
+        plainDescription: rest.join(' — ').trim() || 'Added in Disease Management.',
+        visualHint: '',
+      };
+    })
     .filter((item): item is SymptomItem => Boolean(item));
 }
 

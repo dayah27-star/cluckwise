@@ -37,7 +37,7 @@ function AppContent() {
   const [largeText, setLargeText] = useState(false);
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const [diagnoses, setDiagnoses] = useState<SavedDiagnosisRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -205,6 +205,7 @@ function AppContent() {
     setAdmins([]);
     setAdminInvites([]);
     setActiveView('dashboard');
+    setSidebarOpen(true);
     setSelectedHistoryRecord(null);
   };
 
@@ -255,8 +256,8 @@ function AppContent() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onLogout={handleLogout}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
@@ -264,15 +265,16 @@ function AppContent() {
           activeView={activeView}
           profile={profile}
           largeText={largeText}
+          sidebarOpen={sidebarOpen}
           onToggleLargeText={handleToggleLargeText}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenMenu={() => setSidebarOpen(true)}
           onOpenProfile={() => {
             setActiveView('profile');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
 
-        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+        <main className="flex-1 min-w-0 p-4 sm:p-8 max-w-6xl w-full mx-auto">
           {historyError && (
             <div
               role="alert"

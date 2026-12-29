@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { History, Info, Search, Trash2, X } from 'lucide-react';
 import {
   DISEASES,
   SYMPTOM_BY_ID,
   getRecordMatchPercent,
+  mergeDiseasesWithCustom,
   runDiagnosis,
+  type DiseaseInfo,
 } from '../data/poultryKnowledgeBase';
 import {
   deleteDiagnosisRecord,
+  subscribeCustomDiseases,
   updateDiagnosisNotes,
   type SavedDiagnosisRecord,
 } from '../lib/backend';
@@ -38,6 +41,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [diseasesList, setDiseasesList] = useState<DiseaseInfo[]>(DISEASES);
+
+  useEffect(() => {
+    const unsub = subscribeCustomDiseases(
+      (items) => setDiseasesList(mergeDiseasesWithCustom(items)),
+      () => {}
+    );
+    return () => unsub();
+  }, []);
 
   const openRecord = (rec: SavedDiagnosisRecord) => {
     onSelectRecord(rec);
@@ -99,7 +111,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     });
 
   const matchedDiseaseInfo = selectedRecord
-    ? DISEASES.find((d) => d.name === selectedRecord.primaryDisease)
+    ? diseasesList.find((d) => d.name === selectedRecord.primaryDisease)
     : undefined;
 
   const selectedDiagnosisOutput = useMemo(() => {
@@ -120,8 +132,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   }, [selectedRecord]);
 
   return (
-    <div className="space-y-6">
-      <div className="bg-white border border-[#DCE4DE] rounded-2xl p-6 sm:p-8 space-y-6">
+    <div className="space-y-6 min-w-0">
+      <div className="bg-white border border-[#DCE4DE] rounded-2xl p-5 sm:p-8 space-y-6 min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <History className="w-6 h-6 text-[#195E3B] shrink-0" />
@@ -175,65 +187,70 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             No history records match "{searchTerm}".
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#DCE4DE] text-sm font-bold text-[#4A5D52]">
-                  <th className="py-3 pr-4">No.</th>
-                  <th className="py-3 pr-4">Date &amp; Time</th>
-                  <th className="py-3 pr-4">Symptoms (Summary)</th>
-                  <th className="py-3 pr-4">Diagnosis Result</th>
-                  <th className="py-3 pr-4 text-right">Match</th>
-                  <th className="py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E6ECE7] text-sm sm:text-base">
-                {filteredRecords.map((rec, index) => {
-                  const summary = rec.selectedSymptoms
-                    .slice(0, 2)
-                    .map((s) => SYMPTOM_BY_ID[s]?.label || s)
-                    .join(', ');
-                  const extra = Math.max(0, rec.selectedSymptoms.length - 2);
-                  return (
-                    <tr key={rec.id} className="hover:bg-[#F7FAF8] transition-colors">
-                      <td className="py-4 pr-4 font-mono-num text-[#4A5D52]">
-                        {index + 1}
-                      </td>
-                      <td className="py-4 pr-4 font-mono-num text-[#23372C] whitespace-nowrap">
-                        {formatDateTime(rec.createdAt)}
-                      </td>
-                      <td className="py-4 pr-4 text-[#23372C] max-w-xs">
-                        <span className="line-clamp-1">
-                          {summary}
-                          {extra > 0 ? ` (+${extra})` : ''}
-                        </span>
-                      </td>
-                      <td className="py-4 pr-4 font-bold text-[#14231B]">
-                        {rec.primaryDisease}
-                      </td>
-                      <td className="py-4 pr-4 text-right font-bold font-mono-num text-[#195E3B] whitespace-nowrap">
-                        {getRecordMatchPercent(
-                          rec.ageGroup,
-                          rec.selectedSymptoms,
-                          rec.primaryDisease,
-                          rec.certaintyFactor
-                        )}
-                        %
-                      </td>
-                      <td className="py-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openRecord(rec)}
-                          className="px-4 py-2 rounded-xl border border-[#195E3B] text-[#195E3B] font-semibold hover:bg-[#195E3B] hover:text-white transition-colors cursor-pointer"
-                        >
-                          View
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#56695E] sm:hidden">
+              ← Swipe left or right on the table to see all details →
+            </p>
+            <div className="w-full overflow-x-auto touch-pan-x pb-2">
+              <table className="w-full min-w-[680px] text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#DCE4DE] text-sm font-bold text-[#4A5D52] whitespace-nowrap">
+                    <th className="py-3 pr-4">No.</th>
+                    <th className="py-3 pr-4">Date &amp; Time</th>
+                    <th className="py-3 pr-4">Symptoms (Summary)</th>
+                    <th className="py-3 pr-4">Diagnosis Result</th>
+                    <th className="py-3 pr-4 text-right">Match</th>
+                    <th className="py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6ECE7] text-sm sm:text-base">
+                  {filteredRecords.map((rec, index) => {
+                    const summary = rec.selectedSymptoms
+                      .slice(0, 2)
+                      .map((s) => SYMPTOM_BY_ID[s]?.label || s)
+                      .join(', ');
+                    const extra = Math.max(0, rec.selectedSymptoms.length - 2);
+                    return (
+                      <tr key={rec.id} className="hover:bg-[#F7FAF8] transition-colors">
+                        <td className="py-4 pr-4 font-mono-num text-[#4A5D52] whitespace-nowrap">
+                          {index + 1}
+                        </td>
+                        <td className="py-4 pr-4 font-mono-num text-[#23372C] whitespace-nowrap">
+                          {formatDateTime(rec.createdAt)}
+                        </td>
+                        <td className="py-4 pr-4 text-[#23372C] min-w-[180px] max-w-xs">
+                          <span className="line-clamp-1">
+                            {summary}
+                            {extra > 0 ? ` (+${extra})` : ''}
+                          </span>
+                        </td>
+                        <td className="py-4 pr-4 font-bold text-[#14231B] whitespace-nowrap">
+                          {rec.primaryDisease}
+                        </td>
+                        <td className="py-4 pr-4 text-right font-bold font-mono-num text-[#195E3B] whitespace-nowrap">
+                          {getRecordMatchPercent(
+                            rec.ageGroup,
+                            rec.selectedSymptoms,
+                            rec.primaryDisease,
+                            rec.certaintyFactor
+                          )}
+                          %
+                        </td>
+                        <td className="py-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openRecord(rec)}
+                            className="px-4 py-2 rounded-xl border border-[#195E3B] text-[#195E3B] font-semibold hover:bg-[#195E3B] hover:text-white transition-colors cursor-pointer"
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

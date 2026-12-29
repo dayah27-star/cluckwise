@@ -1,21 +1,39 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, Search } from 'lucide-react';
 import { APP_BRANDING } from '../config/branding';
 import {
   DISEASES,
-  getDiseaseSymptoms,
+  mergeDiseasesWithCustom,
+  resolveDiseaseSymptoms,
   type DiseaseInfo,
 } from '../data/poultryKnowledgeBase';
+import { subscribeCustomDiseases } from '../lib/backend';
 import { SymptomIllustration } from './SymptomIllustration';
 
 export const DiseaseInfoView: React.FC = () => {
+  const [diseasesList, setDiseasesList] = useState<DiseaseInfo[]>(DISEASES);
   const [searchTerm, setSearchTerm] = useState('');
   const [causeFilter, setCauseFilter] = useState<'all' | 'Viral' | 'Bacterial' | 'Parasitic'>('all');
-  const [selectedDisease, setSelectedDisease] = useState<DiseaseInfo | null>(null);
+  const [selectedDiseaseId, setSelectedDiseaseId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeCustomDiseases(
+      (items) => {
+        setDiseasesList(mergeDiseasesWithCustom(items));
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, []);
+
+  const selectedDisease = useMemo(
+    () => (selectedDiseaseId ? diseasesList.find((d) => d.id === selectedDiseaseId) || null : null),
+    [diseasesList, selectedDiseaseId]
+  );
 
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return DISEASES.filter((d) => {
+    return diseasesList.filter((d) => {
       if (causeFilter !== 'all' && d.causeType !== causeFilter) return false;
       if (!q) return true;
       return (
@@ -23,15 +41,15 @@ export const DiseaseInfoView: React.FC = () => {
         d.summary.toLowerCase().includes(q)
       );
     });
-  }, [causeFilter, searchTerm]);
+  }, [causeFilter, diseasesList, searchTerm]);
 
   if (selectedDisease) {
-    const signs = getDiseaseSymptoms(selectedDisease.id);
+    const signs = resolveDiseaseSymptoms(selectedDisease);
     return (
       <div className="space-y-6">
         <button
           type="button"
-          onClick={() => setSelectedDisease(null)}
+          onClick={() => setSelectedDiseaseId(null)}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-[#CBD6CE] text-base font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5" />
@@ -90,22 +108,28 @@ export const DiseaseInfoView: React.FC = () => {
               <p className="text-sm sm:text-base text-[#4A5D52] mb-4">
                 Look for these visual clues when checking your chickens for {selectedDisease.name}.
               </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {signs.map((sym) => (
-                  <div
-                    key={sym.id}
-                    className="p-4 rounded-xl border border-[#DCE4DE] bg-[#FAFBF9] flex items-start gap-4"
-                  >
-                    <SymptomIllustration id={sym.id} className="w-16 h-16" />
-                    <div>
-                      <p className="text-base font-bold text-[#14231B]">{sym.label}</p>
-                      <p className="text-sm text-[#4A5D52] mt-1">
-                        {sym.plainDescription}
-                      </p>
+              {signs.length === 0 ? (
+                <p className="text-sm text-[#56695E] p-4 rounded-xl bg-[#FAFBF9] border border-[#DCE4DE]">
+                  No specific warning signs listed yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {signs.map((sym) => (
+                    <div
+                      key={sym.id}
+                      className="p-4 rounded-xl border border-[#DCE4DE] bg-[#FAFBF9] flex items-start gap-4"
+                    >
+                      <SymptomIllustration id={sym.id} className="w-16 h-16" />
+                      <div>
+                        <p className="text-base font-bold text-[#14231B]">{sym.label}</p>
+                        <p className="text-sm text-[#4A5D52] mt-1">
+                          {sym.plainDescription}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -123,7 +147,7 @@ export const DiseaseInfoView: React.FC = () => {
               Disease Information
             </h1>
             <p className="text-sm sm:text-base text-[#4A5D52]">
-              Browse all 12 poultry diseases covered by our expert diagnosis guide.
+              Browse all {diseasesList.length} poultry diseases covered by our expert diagnosis guide.
             </p>
           </div>
         </div>
@@ -154,12 +178,12 @@ export const DiseaseInfoView: React.FC = () => {
                 : 'bg-[#F2F6F3] text-[#23372C] hover:bg-[#E2EBE4]'
             }`}
           >
-            {type === 'all' ? `All Diseases (${DISEASES.length})` : type}
+            {type === 'all' ? `All Diseases (${diseasesList.length})` : type}
           </button>
         ))}
       </div>
 
-      {/* 2-Column Grid matching screenshot */}
+      {/* 2-Column Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {filtered.map((disease) => (
           <div
@@ -186,7 +210,7 @@ export const DiseaseInfoView: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedDisease(disease)}
+                onClick={() => setSelectedDiseaseId(disease.id)}
                 className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-[#195E3B] hover:underline cursor-pointer self-start"
               >
                 <span>View Details</span>
