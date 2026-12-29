@@ -98,7 +98,7 @@ service cloud.firestore {
     function isValidDisease(data) {
       return data.keys().hasAll(['id', 'name', 'causeType']) &&
         data.keys().hasOnly([
-          'id', 'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms'
+          'id', 'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms', 'symptomImages'
         ]) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 80 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
@@ -115,6 +115,10 @@ service cloud.firestore {
           data.symptoms is list &&
           data.symptoms.size() <= 60 &&
           (data.symptoms.size() == 0 || data.symptoms[0] is string)
+        )) &&
+        (!('symptomImages' in data) || (
+          data.symptomImages is map &&
+          data.symptomImages.size() <= 60
         ));
     }
 
@@ -237,7 +241,7 @@ service cloud.firestore {
         isValidDisease(incoming()) &&
         incoming().id == existing().id &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms'
+          'name', 'causeType', 'summary', 'image', 'affectedAges', 'actions', 'symptoms', 'symptomImages'
         ]);
       allow delete: if isValidId(diseaseId) && isAdmin();
     }

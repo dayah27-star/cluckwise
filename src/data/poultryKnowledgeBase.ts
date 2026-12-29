@@ -30,6 +30,7 @@ export interface SymptomItem {
   label: string;
   plainDescription: string;
   visualHint: string;
+  image?: string;
 }
 
 export interface DiseaseInfo {
@@ -41,6 +42,7 @@ export interface DiseaseInfo {
   affectedAges: string;
   actions: string[];
   symptoms?: string[];
+  symptomImages?: Record<string, string>;
 }
 
 export interface ExpertRule {
@@ -1441,9 +1443,18 @@ export function resolveDiseaseSymptoms(disease: DiseaseInfo): SymptomItem[] {
   if (!Array.isArray(disease.symptoms)) {
     return getDiseaseSymptoms(disease.id);
   }
+  const customImages = disease.symptomImages || {};
   return disease.symptoms
     .map((entry) => {
-      if (SYMPTOM_BY_ID[entry]) return SYMPTOM_BY_ID[entry];
+      const uploadedImage =
+        typeof customImages[entry] === 'string' && customImages[entry].trim()
+          ? customImages[entry].trim()
+          : undefined;
+      if (SYMPTOM_BY_ID[entry]) {
+        return uploadedImage
+          ? { ...SYMPTOM_BY_ID[entry], image: uploadedImage }
+          : SYMPTOM_BY_ID[entry];
+      }
       const [rawLabel, ...rest] = entry.split(' — ');
       const label = rawLabel.trim();
       if (!label) return null;
@@ -1453,6 +1464,7 @@ export function resolveDiseaseSymptoms(disease: DiseaseInfo): SymptomItem[] {
         label,
         plainDescription: rest.join(' — ').trim() || 'Added in Disease Management.',
         visualHint: '',
+        ...(uploadedImage ? { image: uploadedImage } : {}),
       };
     })
     .filter((item): item is SymptomItem => Boolean(item));

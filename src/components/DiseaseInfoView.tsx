@@ -119,7 +119,7 @@ export const DiseaseInfoView: React.FC = () => {
                       key={sym.id}
                       className="p-4 rounded-xl border border-[#DCE4DE] bg-[#FAFBF9] flex items-start gap-4"
                     >
-                      <SymptomIllustration id={sym.id} className="w-16 h-16" />
+                      <SymptomIllustration id={sym.id} imageSrc={sym.image} className="w-16 h-16" />
                       <div>
                         <p className="text-base font-bold text-[#14231B]">{sym.label}</p>
                         <p className="text-sm text-[#4A5D52] mt-1">

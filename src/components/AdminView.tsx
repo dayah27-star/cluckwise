@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckSquare,
   ClipboardList,
+  ImagePlus,
   Plus,
   Search,
   ShieldCheck,
@@ -42,6 +43,7 @@ import {
   type SavedDiagnosisRecord,
   type UserProfileData,
 } from '../lib/backend';
+import { compressSymptomImage } from '../lib/imageUtils';
 import { SymptomIllustration } from './SymptomIllustration';
 
 interface AdminViewProps {
@@ -110,8 +112,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [selectedStandardSymptomId, setSelectedStandardSymptomId] = useState('');
   const [customSymptomLabel, setCustomSymptomLabel] = useState('');
   const [customSymptomDesc, setCustomSymptomDesc] = useState('');
+  const [customSymptomImage, setCustomSymptomImage] = useState('');
   const [editingSymptomIdx, setEditingSymptomIdx] = useState<number | null>(null);
   const [editingSymptomDraft, setEditingSymptomDraft] = useState('');
+  const [editingSymptomDescDraft, setEditingSymptomDescDraft] = useState('');
+  const [editingSymptomImageDraft, setEditingSymptomImageDraft] = useState('');
+  const [symptomImgErr, setSymptomImgErr] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
@@ -462,8 +468,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSelectedStandardSymptomId('');
     setCustomSymptomLabel('');
     setCustomSymptomDesc('');
+    setCustomSymptomImage('');
     setEditingSymptomIdx(null);
     setEditingSymptomDraft('');
+    setEditingSymptomDescDraft('');
+    setEditingSymptomImageDraft('');
+    setSymptomImgErr(null);
+  };
+
+  const handleSymptomFilePick = async (
+    file: File | undefined,
+    onLoaded: (dataUrl: string) => void
+  ) => {
+    if (!file) return;
+    setSymptomImgErr(null);
+    try {
+      const compressed = await compressSymptomImage(file);
+      onLoaded(compressed);
+    } catch (err) {
+      setSymptomImgErr(err instanceof Error ? err.message : 'Could not load image.');
+    }
   };
 
   const handleSaveDisease = async (e: React.FormEvent) => {
@@ -477,6 +501,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
         .replace(/^_+|_+$/g, '')
         .slice(0, 80) || `disease_${Date.now()}`;
 
+    const workingSymptoms = [...(editingDisease.symptoms || [])];
+    const workingImages: Record<string, string> = { ...(editingDisease.symptomImages || {}) };
+
+    if (editingSymptomIdx !== null && editingSymptomIdx >= 0 && editingSymptomIdx < workingSymptoms.length) {
+      const oldEntry = workingSymptoms[editingSymptomIdx];
+      const std = SYMPTOM_BY_ID[oldEntry];
+      const cleanLabel = editingSymptomDraft.trim();
+      if (cleanLabel) {
+        const cleanDesc = editingSymptomDescDraft.trim();
+        const nextEntry =
+          std && cleanLabel === std.label && cleanDesc === std.plainDescription
+            ? oldEntry
+            : cleanDesc
+              ? `${cleanLabel} — ${cleanDesc}`
+              : cleanLabel;
+        workingSymptoms[editingSymptomIdx] = nextEntry;
+        delete workingImages[oldEntry];
+        if (editingSymptomImageDraft) {
+          workingImages[nextEntry] = editingSymptomImageDraft;
+        }
+      }
+    }
+
+    const sanitizedSymptoms = workingSymptoms
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 60);
+
+    const symptomKeySet = new Set(sanitizedSymptoms);
+    const cleanSymptomImages: Record<string, string> = {};
+    for (const [k, v] of Object.entries(workingImages)) {
+      const cleanKey = k.trim();
+      if (symptomKeySet.has(cleanKey) && typeof v === 'string' && v.trim()) {
+        cleanSymptomImages[cleanKey] = v.trim();
+      }
+    }
+
     const sanitizedDisease: DiseaseInfo = {
       ...editingDisease,
       id: sanitizedId,
@@ -488,10 +549,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         .map((a) => a.trim())
         .filter(Boolean)
         .slice(0, 30),
-      symptoms: (editingDisease.symptoms || [])
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 60),
+      symptoms: sanitizedSymptoms,
+      symptomImages: cleanSymptomImages,
     };
 
     try {
@@ -1400,6 +1459,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     affectedAges: 'All ages',
                     actions: ['Isolate affected birds', 'Maintain clean biosecurity'],
                     symptoms: [],
+                    symptomImages: {},
                   });
                   resetDiseaseModalExtras();
                 }}
@@ -1561,6 +1621,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           symptoms: Array.isArray(d.symptoms)
                             ? [...d.symptoms]
                             : getDiseaseSymptoms(d.id).map((s) => s.id),
+                          symptomImages: d.symptomImages ? { ...d.symptomImages } : {},
                         });
                         resetDiseaseModalExtras();
                       }}
@@ -1705,7 +1766,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </p>
                 </div>
 
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                   {(editingDisease.symptoms || []).length === 0 ? (
                     <p className="text-xs text-[#56695E] p-3 rounded-xl bg-[#F7FAF8] border border-dashed border-[#CBD6CE]">
                       No symptoms listed yet. Add from the list below or type a custom symptom.
@@ -1714,59 +1775,140 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     (editingDisease.symptoms || []).map((entry, idx) => {
                       const std = SYMPTOM_BY_ID[entry];
                       const isEditingThis = editingSymptomIdx === idx;
+                      const entryImage = editingDisease.symptomImages?.[entry];
                       return (
                         <div
                           key={`${entry}-${idx}`}
                           className="p-2.5 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE] space-y-2"
                         >
                           {isEditingThis ? (
-                            <div className="flex flex-col sm:flex-row gap-2">
-                              <input
-                                type="text"
-                                value={editingSymptomDraft}
-                                onChange={(e) => setEditingSymptomDraft(e.target.value)}
-                                placeholder="Symptom label — short description"
-                                className="flex-1 px-3 py-2 rounded-lg border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
-                              />
-                              <div className="flex gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const cleaned = editingSymptomDraft.trim();
-                                    if (!cleaned) return;
-                                    const next = [...(editingDisease.symptoms || [])];
-                                    next[idx] = cleaned;
-                                    setEditingDisease({ ...editingDisease, symptoms: next });
-                                    setEditingSymptomIdx(null);
-                                    setEditingSymptomDraft('');
-                                  }}
-                                  className="px-3 py-1.5 rounded-lg bg-[#195E3B] text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  Update
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingSymptomIdx(null);
-                                    setEditingSymptomDraft('');
-                                  }}
-                                  className="px-2.5 py-1.5 rounded-lg border border-[#CBD6CE] bg-white text-xs font-semibold text-[#14231B] cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                <input
+                                  type="text"
+                                  value={editingSymptomDraft}
+                                  onChange={(e) => setEditingSymptomDraft(e.target.value)}
+                                  placeholder="Symptom name"
+                                  aria-label="Edit symptom name"
+                                  className="sm:col-span-5 px-3 py-2 rounded-lg border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                                />
+                                <input
+                                  type="text"
+                                  value={editingSymptomDescDraft}
+                                  onChange={(e) => setEditingSymptomDescDraft(e.target.value)}
+                                  placeholder="Short description (optional)"
+                                  aria-label="Edit symptom description"
+                                  className="sm:col-span-7 px-3 py-2 rounded-lg border border-[#CBD6CE] text-sm text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                                />
                               </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  {editingSymptomImageDraft && (
+                                    <img
+                                      src={editingSymptomImageDraft}
+                                      alt="Symptom preview"
+                                      className="w-10 h-10 rounded-lg object-cover border border-[#CBD6CE]"
+                                    />
+                                  )}
+                                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD6CE] bg-white text-xs font-semibold text-[#195E3B] hover:bg-[#EAF3ED] cursor-pointer">
+                                    <ImagePlus className="w-3.5 h-3.5" />
+                                    <span>{editingSymptomImageDraft ? 'Change Photo' : 'Upload Photo'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="sr-only"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        void handleSymptomFilePick(file, setEditingSymptomImageDraft);
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                  {editingSymptomImageDraft && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSymptomImageDraft('')}
+                                      className="text-xs font-semibold text-[#991B1B] hover:underline cursor-pointer"
+                                    >
+                                      Remove Photo
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="flex gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const cleanLabel = editingSymptomDraft.trim();
+                                      if (!cleanLabel) return;
+                                      const cleanDesc = editingSymptomDescDraft.trim();
+                                      const nextEntry =
+                                        std &&
+                                        cleanLabel === std.label &&
+                                        cleanDesc === std.plainDescription
+                                          ? entry
+                                          : cleanDesc
+                                            ? `${cleanLabel} — ${cleanDesc}`
+                                            : cleanLabel;
+                                      const next = [...(editingDisease.symptoms || [])];
+                                      next[idx] = nextEntry;
+                                      const nextImages = { ...(editingDisease.symptomImages || {}) };
+                                      delete nextImages[entry];
+                                      if (editingSymptomImageDraft) {
+                                        nextImages[nextEntry] = editingSymptomImageDraft;
+                                      }
+                                      setEditingDisease({
+                                        ...editingDisease,
+                                        symptoms: next,
+                                        symptomImages: nextImages,
+                                      });
+                                      setEditingSymptomIdx(null);
+                                      setEditingSymptomDraft('');
+                                      setEditingSymptomDescDraft('');
+                                      setEditingSymptomImageDraft('');
+                                      setSymptomImgErr(null);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-[#195E3B] text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    Update
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingSymptomIdx(null);
+                                      setEditingSymptomDraft('');
+                                      setEditingSymptomDescDraft('');
+                                      setEditingSymptomImageDraft('');
+                                      setSymptomImgErr(null);
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-[#CBD6CE] bg-white text-xs font-semibold text-[#14231B] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                              {symptomImgErr && (
+                                <p className="text-xs font-semibold text-[#991B1B]">{symptomImgErr}</p>
+                              )}
                             </div>
                           ) : (
                             <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold text-[#14231B]">
-                                  {std ? std.label : entry.split(' — ')[0]}
-                                </p>
-                                <p className="text-xs text-[#4A5D52]">
-                                  {std
-                                    ? std.plainDescription
-                                    : entry.split(' — ').slice(1).join(' — ') || 'Custom symptom'}
-                                </p>
+                              <div className="flex items-start gap-3 min-w-0">
+                                <SymptomIllustration
+                                  id={entry}
+                                  imageSrc={entryImage}
+                                  className="w-11 h-11"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-[#14231B]">
+                                    {std ? std.label : entry.split(' — ')[0]}
+                                  </p>
+                                  <p className="text-xs text-[#4A5D52]">
+                                    {std
+                                      ? std.plainDescription
+                                      : entry.split(' — ').slice(1).join(' — ') || 'Custom symptom'}
+                                  </p>
+                                </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
                                 <button
@@ -1774,8 +1916,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   onClick={() => {
                                     setEditingSymptomIdx(idx);
                                     setEditingSymptomDraft(
-                                      std ? `${std.label} — ${std.plainDescription}` : entry
+                                      std ? std.label : entry.split(' — ')[0]
                                     );
+                                    setEditingSymptomDescDraft(
+                                      std
+                                        ? std.plainDescription
+                                        : entry.split(' — ').slice(1).join(' — ')
+                                    );
+                                    setEditingSymptomImageDraft(entryImage || '');
+                                    setSymptomImgErr(null);
                                   }}
                                   className="text-xs font-semibold text-[#195E3B] hover:underline cursor-pointer"
                                 >
@@ -1784,13 +1933,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    const nextImages = { ...(editingDisease.symptomImages || {}) };
+                                    delete nextImages[entry];
                                     setEditingDisease({
                                       ...editingDisease,
                                       symptoms: (editingDisease.symptoms || []).filter((_, i) => i !== idx),
+                                      symptomImages: nextImages,
                                     });
                                     if (editingSymptomIdx === idx) {
                                       setEditingSymptomIdx(null);
                                       setEditingSymptomDraft('');
+                                      setEditingSymptomDescDraft('');
+                                      setEditingSymptomImageDraft('');
                                     }
                                   }}
                                   className="text-xs font-semibold text-[#991B1B] hover:underline cursor-pointer"
@@ -1841,41 +1995,90 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </button>
                 </div>
 
-                {/* Add custom symptom */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <input
-                    type="text"
-                    value={customSymptomLabel}
-                    onChange={(e) => setCustomSymptomLabel(e.target.value)}
-                    placeholder="Or type custom symptom..."
-                    className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
-                  />
-                  <input
-                    type="text"
-                    value={customSymptomDesc}
-                    onChange={(e) => setCustomSymptomDesc(e.target.value)}
-                    placeholder="Short description (optional)"
-                    className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
-                  />
-                  <button
-                    type="button"
-                    disabled={!customSymptomLabel.trim()}
-                    onClick={() => {
-                      const label = customSymptomLabel.trim();
-                      if (!label) return;
-                      const desc = customSymptomDesc.trim();
-                      const formatted = desc ? `${label} — ${desc}` : label;
-                      setEditingDisease({
-                        ...editingDisease,
-                        symptoms: [...(editingDisease.symptoms || []), formatted],
-                      });
-                      setCustomSymptomLabel('');
-                      setCustomSymptomDesc('');
-                    }}
-                    className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-[#195E3B] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
-                  >
-                    Add
-                  </button>
+                {/* Add custom symptom with optional uploaded photo */}
+                <div className="p-3 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE] space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      value={customSymptomLabel}
+                      onChange={(e) => setCustomSymptomLabel(e.target.value)}
+                      placeholder="Or type custom symptom..."
+                      className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] bg-white text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                    />
+                    <input
+                      type="text"
+                      value={customSymptomDesc}
+                      onChange={(e) => setCustomSymptomDesc(e.target.value)}
+                      placeholder="Short description (optional)"
+                      className="sm:col-span-5 px-3 py-2.5 rounded-xl border border-[#CBD6CE] bg-white text-sm text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!customSymptomLabel.trim()}
+                      onClick={() => {
+                        const label = customSymptomLabel.trim();
+                        if (!label) return;
+                        const desc = customSymptomDesc.trim();
+                        const formatted = desc ? `${label} — ${desc}` : label;
+                        const nextImages = { ...(editingDisease.symptomImages || {}) };
+                        if (customSymptomImage) {
+                          nextImages[formatted] = customSymptomImage;
+                        }
+                        setEditingDisease({
+                          ...editingDisease,
+                          symptoms: [...(editingDisease.symptoms || []), formatted],
+                          symptomImages: nextImages,
+                        });
+                        setCustomSymptomLabel('');
+                        setCustomSymptomDesc('');
+                        setCustomSymptomImage('');
+                        setSymptomImgErr(null);
+                      }}
+                      className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-[#195E3B] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white hover:bg-[#EAF3ED] text-xs font-semibold text-[#195E3B] cursor-pointer">
+                      <ImagePlus className="w-4 h-4" />
+                      <span>{customSymptomImage ? 'Change Symptom Photo' : 'Upload Symptom Photo (Optional)'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          void handleSymptomFilePick(file, setCustomSymptomImage);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+
+                    {customSymptomImage && (
+                      <div className="inline-flex items-center gap-2 p-1 pr-2 rounded-xl bg-white border border-[#DCE4DE]">
+                        <img
+                          src={customSymptomImage}
+                          alt="Uploaded custom symptom preview"
+                          className="w-9 h-9 rounded-lg object-cover"
+                        />
+                        <span className="text-xs font-medium text-[#195E3B]">Photo ready</span>
+                        <button
+                          type="button"
+                          onClick={() => setCustomSymptomImage('')}
+                          aria-label="Remove uploaded symptom photo"
+                          className="p-1 text-[#991B1B] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {symptomImgErr && (
+                    <p className="text-xs font-semibold text-[#991B1B]">{symptomImgErr}</p>
+                  )}
                 </div>
               </div>
 

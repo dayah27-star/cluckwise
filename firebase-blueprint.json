@@ -69,7 +69,8 @@
         "image": { "type": "string", "maxLength": 500 },
         "affectedAges": { "type": "string", "maxLength": 150 },
         "actions": { "type": "array" },
-        "symptoms": { "type": "array" }
+        "symptoms": { "type": "array" },
+        "symptomImages": { "type": "object", "description": "Map of custom symptom key to compressed image data URL" }
       },
       "required": ["id", "name", "causeType"]
     }

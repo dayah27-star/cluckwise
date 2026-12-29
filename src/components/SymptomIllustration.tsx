@@ -1,19 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CUSTOM_SYMPTOM_IMAGES } from '../config/branding';
 import { renderPart1Illustration } from './SymptomIllustrationsPart1';
 import { renderPart2Illustration } from './SymptomIllustrationsPart2';
 
 interface SymptomIllustrationProps {
   id: string;
+  imageSrc?: string;
   className?: string;
 }
 
 export const SymptomIllustration: React.FC<SymptomIllustrationProps> = ({
   id,
+  imageSrc,
   className = 'w-20 h-20',
 }) => {
   const [imgError, setImgError] = useState(false);
-  const customImageSrc = CUSTOM_SYMPTOM_IMAGES[id];
+  const customImageSrc = imageSrc || CUSTOM_SYMPTOM_IMAGES[id];
+
+  useEffect(() => {
+    setImgError(false);
+  }, [customImageSrc]);
 
   if (customImageSrc && !imgError) {
     return (
