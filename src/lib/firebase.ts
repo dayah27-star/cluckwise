@@ -50,6 +50,8 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Startup connection test
@@ -126,16 +128,61 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
   const safeName = (firebaseUser.displayName || providerName || 'Farmer').trim().slice(0, 100) || 'Farmer';
   const safeEmail = (firebaseUser.email || providerEmail).trim().slice(0, 150);
   const safePhoto = (firebaseUser.photoURL || providerPhoto).trim().slice(0, 500);
+  const allowedKeys = new Set([
+    'uid',
+    'displayName',
+    'email',
+    'photoURL',
+    'largeTextPreferred',
+    'createdAt',
+  ]);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const data = snap.data();
+      const resolvedName = (typeof data.displayName === 'string' && data.displayName.trim()
+        ? data.displayName.trim()
+        : safeName
+      ).slice(0, 100);
+      const existingEmail = typeof data.email === 'string' ? data.email.trim() : '';
+      const resolvedEmail = (existingEmail || safeEmail).slice(0, 150);
+      const existingPhoto = typeof data.photoURL === 'string' ? data.photoURL : '';
+      const resolvedPhoto = (existingPhoto || safePhoto).slice(0, 500);
+      const resolvedLargeText = Boolean(data.largeTextPreferred);
+
+      const hasExtraKeys = Object.keys(data).some((k) => !allowedKeys.has(k));
+      const needsRepair =
+        data.uid !== firebaseUser.uid ||
+        typeof data.displayName !== 'string' ||
+        typeof data.email !== 'string' ||
+        (!existingEmail && Boolean(safeEmail)) ||
+        data.photoURL === null ||
+        typeof data.largeTextPreferred !== 'boolean' ||
+        !(data.createdAt instanceof Timestamp) ||
+        hasExtraKeys;
+
+      if (needsRepair) {
+        try {
+          await setDoc(userRef, {
+            uid: firebaseUser.uid,
+            displayName: resolvedName,
+            email: resolvedEmail,
+            photoURL: resolvedPhoto,
+            largeTextPreferred: resolvedLargeText,
+            createdAt:
+              data.createdAt instanceof Timestamp ? data.createdAt : serverTimestamp(),
+          });
+        } catch (repairErr) {
+          console.warn('User profile sync skipped:', repairErr);
+        }
+      }
+
       return {
         uid: firebaseUser.uid,
-        displayName: data.displayName || safeName,
-        email: safeEmail || data.email || '',
-        photoURL: data.photoURL || safePhoto,
-        largeTextPreferred: Boolean(data.largeTextPreferred),
+        displayName: resolvedName,
+        email: resolvedEmail,
+        photoURL: resolvedPhoto,
+        largeTextPreferred: resolvedLargeText,
         createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
       };
     }
@@ -208,9 +255,10 @@ export async function checkIsAdmin(firebaseUser: User, displayName?: string): Pr
 
 export async function updateUserDisplayName(userId: string, displayName: string): Promise<string> {
   const userRef = doc(db, 'users', userId);
+  const cleanName = displayName.trim().slice(0, 100) || 'Farmer';
   try {
-    await updateDoc(userRef, { displayName });
-    return displayName;
+    await updateDoc(userRef, { displayName: cleanName });
+    return cleanName;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
   }

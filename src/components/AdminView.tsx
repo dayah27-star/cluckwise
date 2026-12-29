@@ -1085,7 +1085,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </td>
                       )}
                       <td className="py-4 px-4 font-bold text-[#14231B]">{user.displayName}</td>
-                      <td className="py-4 px-4 text-[#4A5D52]">{user.email}</td>
+                      <td className="py-4 px-4 text-[#4A5D52]">
+                        {user.email || <span className="italic text-[#6E8075]">No email provided</span>}
+                      </td>
                       <td className="py-4 px-4 font-mono-num font-semibold text-[#14231B]">{count}</td>
                       <td className="py-4 px-4">
                         {isAdm ? (
