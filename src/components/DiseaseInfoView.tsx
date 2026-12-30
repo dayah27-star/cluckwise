@@ -60,7 +60,7 @@ export const DiseaseInfoView: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch border-b border-[#E6ECE7]">
             <div className="lg:col-span-5 min-h-[220px] bg-[#E9EFEA]">
               <img
-                src={APP_BRANDING.diseaseImages[selectedDisease.id] || selectedDisease.image}
+                src={selectedDisease.image || APP_BRANDING.diseaseImages[selectedDisease.id]}
                 alt={selectedDisease.name}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -191,7 +191,7 @@ export const DiseaseInfoView: React.FC = () => {
             className="p-5 rounded-2xl border border-[#DCE4DE] hover:border-[#195E3B] transition-colors bg-white flex flex-col sm:flex-row gap-4 items-start"
           >
             <img
-              src={APP_BRANDING.diseaseImages[disease.id] || disease.image}
+              src={disease.image || APP_BRANDING.diseaseImages[disease.id]}
               alt={disease.name}
               referrerPolicy="no-referrer"
               className="w-full sm:w-32 h-36 sm:h-28 rounded-xl object-cover shrink-0 bg-[#E9EFEA]"

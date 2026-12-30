@@ -1,5 +1,9 @@
-export async function compressSymptomImage(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) {
+async function compressImage(
+  file: File,
+  initialMaxDim: number,
+  fallbackMaxDim: number
+): Promise<string> {
+  if (file.type && !file.type.startsWith('image/')) {
     throw new Error('Please choose an image file (PNG, JPG, or WebP).');
   }
 
@@ -30,11 +34,11 @@ export async function compressSymptomImage(file: File): Promise<string> {
       return canvas.toDataURL('image/jpeg', quality);
     };
 
-    let dataUrl = renderCompressed(240, 0.78);
+    let dataUrl = renderCompressed(initialMaxDim, 0.78);
     if (dataUrl.length > 100_000) {
-      dataUrl = renderCompressed(160, 0.65);
+      dataUrl = renderCompressed(fallbackMaxDim, 0.65);
     }
-    if (dataUrl.length > 140_000) {
+    if (dataUrl.length > 145_000) {
       throw new Error('Image is too large even after compression. Please pick a smaller photo.');
     }
 
@@ -42,4 +46,12 @@ export async function compressSymptomImage(file: File): Promise<string> {
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export function compressSymptomImage(file: File): Promise<string> {
+  return compressImage(file, 240, 160);
+}
+
+export function compressDiseaseImage(file: File): Promise<string> {
+  return compressImage(file, 480, 320);
 }

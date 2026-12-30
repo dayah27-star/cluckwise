@@ -66,7 +66,7 @@
         "name": { "type": "string", "maxLength": 120 },
         "causeType": { "type": "string", "enum": ["Viral", "Bacterial", "Parasitic"] },
         "summary": { "type": "string", "maxLength": 500 },
-        "image": { "type": "string", "maxLength": 500 },
+        "image": { "type": "string", "maxLength": 150000 },
         "affectedAges": { "type": "string", "maxLength": 150 },
         "actions": { "type": "array" },
         "symptoms": { "type": "array" },

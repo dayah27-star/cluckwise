@@ -104,7 +104,7 @@ service cloud.firestore {
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
         data.causeType in ['Viral', 'Bacterial', 'Parasitic'] &&
         (!('summary' in data) || (data.summary is string && data.summary.size() <= 500)) &&
-        (!('image' in data) || (data.image is string && data.image.size() <= 500)) &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 150000)) &&
         (!('affectedAges' in data) || (data.affectedAges is string && data.affectedAges.size() <= 150)) &&
         (!('actions' in data) || (
           data.actions is list &&

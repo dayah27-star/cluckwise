@@ -43,7 +43,7 @@ import {
   type SavedDiagnosisRecord,
   type UserProfileData,
 } from '../lib/backend';
-import { compressSymptomImage } from '../lib/imageUtils';
+import { compressDiseaseImage, compressSymptomImage } from '../lib/imageUtils';
 import { SymptomIllustration } from './SymptomIllustration';
 
 interface AdminViewProps {
@@ -118,6 +118,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingSymptomDescDraft, setEditingSymptomDescDraft] = useState('');
   const [editingSymptomImageDraft, setEditingSymptomImageDraft] = useState('');
   const [symptomImgErr, setSymptomImgErr] = useState<string | null>(null);
+  const [diseaseImgErr, setDiseaseImgErr] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
@@ -474,6 +475,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditingSymptomDescDraft('');
     setEditingSymptomImageDraft('');
     setSymptomImgErr(null);
+    setDiseaseImgErr(null);
+  };
+
+  const handleDiseaseFilePick = async (file: File | undefined) => {
+    if (!file || !editingDisease) return;
+    setDiseaseImgErr(null);
+    try {
+      const compressed = await compressDiseaseImage(file);
+      setEditingDisease((prev) => (prev ? { ...prev, image: compressed } : prev));
+    } catch (err) {
+      setDiseaseImgErr(err instanceof Error ? err.message : 'Could not load disease photo.');
+    }
   };
 
   const handleSymptomFilePick = async (
@@ -544,7 +557,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       name: editingDisease.name.trim().slice(0, 120),
       affectedAges: editingDisease.affectedAges.trim().slice(0, 150) || 'All ages',
       summary: editingDisease.summary.trim().slice(0, 500),
-      image: (editingDisease.image || '/src/assets/images/disease_flock_coop_1795249935595.jpg').slice(0, 500),
+      image: (
+        editingDisease.image || '/src/assets/images/disease_flock_coop_1795249935595.jpg'
+      ).slice(0, 150000),
       actions: editingDisease.actions
         .map((a) => a.trim())
         .filter(Boolean)
@@ -1755,6 +1770,58 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
 
+              {/* Disease Cover Picture */}
+              <div className="pt-2 border-t border-[#EAEFEB] space-y-2.5">
+                <label className="block text-sm font-bold text-[#14231B]">
+                  Disease Photo
+                </label>
+                <div className="p-3 rounded-xl bg-[#F7FAF8] border border-[#DCE4DE] flex flex-wrap items-center gap-4">
+                  <img
+                    src={
+                      editingDisease.image ||
+                      '/src/assets/images/disease_flock_coop_1795249935595.jpg'
+                    }
+                    alt={editingDisease.name || 'Disease preview'}
+                    className="w-24 h-18 rounded-xl object-cover border border-[#CBD6CE] bg-white shrink-0"
+                  />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#CBD6CE] bg-white hover:bg-[#EAF3ED] text-xs sm:text-sm font-semibold text-[#195E3B] cursor-pointer">
+                      <ImagePlus className="w-4 h-4" />
+                      <span>Upload Disease Photo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          void handleDiseaseFilePick(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    {editingDisease.image &&
+                      editingDisease.image !==
+                        '/src/assets/images/disease_flock_coop_1795249935595.jpg' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingDisease({
+                              ...editingDisease,
+                              image: '/src/assets/images/disease_flock_coop_1795249935595.jpg',
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl border border-[#CBD6CE] bg-white text-xs font-semibold text-[#4A5D52] hover:text-[#14231B] cursor-pointer"
+                        >
+                          Use Default Photo
+                        </button>
+                      )}
+                  </div>
+                </div>
+                {diseaseImgErr && (
+                  <p className="text-xs font-semibold text-[#991B1B]">{diseaseImgErr}</p>
+                )}
+              </div>
+
               {/* Warning Signs / Symptoms Editor */}
               <div className="pt-2 border-t border-[#EAEFEB] space-y-3">
                 <div>
@@ -2127,6 +2194,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {actionErr && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-sm font-semibold"
+                >
+                  {actionErr}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#DCE4DE]">
                 <button
