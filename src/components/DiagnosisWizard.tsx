@@ -27,8 +27,8 @@ import {
 import { saveDiagnosisRecord } from '../lib/backend';
 import {
   buildPlainTextDiagnosisReport,
-  downloadDiagnosisReportHtml,
-  triggerPrintWithFallback,
+  downloadDiagnosisReportPdf,
+  printDiagnosisReport,
   type PrintableReportData,
 } from '../lib/printReport';
 import { ExplanationModal } from './ExplanationModal';
@@ -59,6 +59,7 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
   const [speaking, setSpeaking] = useState(false);
   const [printFallbackOpen, setPrintFallbackOpen] = useState(false);
   const [reportCopied, setReportCopied] = useState(false);
+  const [savingPdf, setSavingPdf] = useState(false);
 
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -188,10 +189,21 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
       : null;
 
   const handlePrintResult = () => {
+    if (!printableReportData) return;
     setReportCopied(false);
-    triggerPrintWithFallback(() => {
+    printDiagnosisReport(printableReportData, () => {
       setPrintFallbackOpen(true);
     });
+  };
+
+  const handleSavePdf = async () => {
+    if (!printableReportData || savingPdf) return;
+    setSavingPdf(true);
+    try {
+      await downloadDiagnosisReportPdf(printableReportData);
+    } finally {
+      setSavingPdf(false);
+    }
   };
 
   const handleCopyReport = async () => {
@@ -910,10 +922,10 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
                     <div className="px-6 py-5 border-b border-[#E6ECE7] flex items-center justify-between gap-4">
                       <div>
                         <h3 id="print-fallback-title" className="text-xl font-bold text-[#14231B]">
-                          Print / Save Diagnosis Report
+                          Save Diagnosis Report as PDF
                         </h3>
                         <p className="text-sm text-[#4A5D52] mt-0.5">
-                          Direct printing was blocked by this preview frame. Download the printable report or copy the summary below.
+                          Direct browser printing was blocked here. Save your report directly as a PDF or copy the summary below.
                         </p>
                       </div>
                       <button
@@ -966,11 +978,12 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
                       <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => downloadDiagnosisReportHtml(printableReportData)}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-sm font-semibold cursor-pointer"
+                          onClick={handleSavePdf}
+                          disabled={savingPdf}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
                         >
                           <Download className="w-4 h-4" />
-                          <span>Download Printable Report (.html)</span>
+                          <span>{savingPdf ? 'Saving PDF...' : 'Save as PDF (.pdf)'}</span>
                         </button>
 
                         <button
@@ -989,21 +1002,6 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
                               <span>Copy Summary</span>
                             </>
                           )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            try {
-                              window.print();
-                            } catch {
-                              // Ignore if blocked
-                            }
-                          }}
-                          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#4A5D52] hover:bg-[#F3F7F4] cursor-pointer"
-                        >
-                          <Printer className="w-4 h-4" />
-                          <span>Try Browser Print</span>
                         </button>
                       </div>
 
