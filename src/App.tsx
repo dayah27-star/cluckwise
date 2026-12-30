@@ -244,7 +244,7 @@ function AppContent() {
   }
 
   return (
-    <div className="min-h-screen flex bg-[#F6F8F6] text-[#14231B]">
+    <div className="min-h-screen flex bg-[#F6F8F6] text-[#14231B] print-block">
       <Sidebar
         activeView={activeView}
         isAdmin={userIsAdmin}
@@ -260,7 +260,7 @@ function AppContent() {
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col print-block">
         <TopBar
           activeView={activeView}
           profile={profile}

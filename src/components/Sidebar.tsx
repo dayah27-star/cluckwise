@@ -64,7 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {open && (
         <div
-          className="fixed inset-0 bg-black/45 z-40 lg:hidden"
+          className="fixed inset-0 bg-black/45 z-40 lg:hidden no-print"
           onClick={onClose}
           aria-hidden="true"
         />

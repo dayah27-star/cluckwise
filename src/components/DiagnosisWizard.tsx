@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Copy,
+  Download,
   HelpCircle,
   Info,
   Printer,
@@ -23,6 +25,12 @@ import {
   type SymptomCategoryId,
 } from '../data/poultryKnowledgeBase';
 import { saveDiagnosisRecord } from '../lib/backend';
+import {
+  buildPlainTextDiagnosisReport,
+  downloadDiagnosisReportHtml,
+  triggerPrintWithFallback,
+  type PrintableReportData,
+} from '../lib/printReport';
 import { ExplanationModal } from './ExplanationModal';
 import { SymptomIllustration } from './SymptomIllustration';
 
@@ -49,6 +57,8 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [printFallbackOpen, setPrintFallbackOpen] = useState(false);
+  const [reportCopied, setReportCopied] = useState(false);
 
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -162,6 +172,37 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
   };
 
   const selectedAgeObj = AGE_GROUPS.find((a) => a.id === ageGroup);
+
+  const printableReportData: PrintableReportData | null =
+    result?.topMatch
+      ? {
+          ageLabel: selectedAgeObj
+            ? `${selectedAgeObj.label} (${selectedAgeObj.range})`
+            : ageGroup,
+          ageGroup,
+          notes,
+          symptomLabels: selectedSymptoms.map((id) => SYMPTOM_BY_ID[id]?.label || id),
+          result,
+          generatedAt: new Date(),
+        }
+      : null;
+
+  const handlePrintResult = () => {
+    setReportCopied(false);
+    triggerPrintWithFallback(() => {
+      setPrintFallbackOpen(true);
+    });
+  };
+
+  const handleCopyReport = async () => {
+    if (!printableReportData || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(buildPlainTextDiagnosisReport(printableReportData));
+      setReportCopied(true);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   return (
     <div ref={topRef} className="space-y-6">
@@ -830,7 +871,7 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={handlePrintResult}
                     className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-[#CBD6CE] text-sm sm:text-base font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer whitespace-nowrap"
                   >
                     <Printer className="w-4 h-4" />
@@ -857,6 +898,126 @@ export const DiagnosisWizard: React.FC<DiagnosisWizardProps> = ({
                 ageGroup={ageGroup}
                 selectedSymptoms={selectedSymptoms}
               />
+
+              {printFallbackOpen && printableReportData && result.topMatch && (
+                <div
+                  className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 sm:p-6 no-print"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="print-fallback-title"
+                >
+                  <div className="bg-white border border-[#DCE4DE] rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+                    <div className="px-6 py-5 border-b border-[#E6ECE7] flex items-center justify-between gap-4">
+                      <div>
+                        <h3 id="print-fallback-title" className="text-xl font-bold text-[#14231B]">
+                          Print / Save Diagnosis Report
+                        </h3>
+                        <p className="text-sm text-[#4A5D52] mt-0.5">
+                          Direct printing was blocked by this preview frame. Download the printable report or copy the summary below.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPrintFallbackOpen(false)}
+                        className="p-2 rounded-xl border border-[#DCE4DE] text-[#4A5D52] hover:bg-[#F3F7F4] cursor-pointer"
+                        aria-label="Close print report options"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="p-6 overflow-y-auto space-y-5">
+                      <div className="p-4 rounded-xl bg-[#EEF6F0] border border-[#C5DEC9] space-y-1.5">
+                        <p className="text-xs font-semibold text-[#195E3B]">
+                          {printableReportData.ageLabel} · {result.topMatch.disease.causeType}
+                        </p>
+                        <p className="text-xl font-bold text-[#14231B]">
+                          {result.topMatch.disease.name} ({result.topMatch.matchPercent}% match)
+                        </p>
+                        <p className="text-sm text-[#2D4236]">{result.topMatch.disease.summary}</p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="p-4 rounded-xl bg-[#FAFBF9] border border-[#DCE4DE]">
+                          <p className="text-sm font-bold text-[#14231B] mb-2">
+                            Selected Symptoms ({printableReportData.symptomLabels.length})
+                          </p>
+                          <ul className="list-disc pl-5 space-y-1 text-sm text-[#23372C]">
+                            {printableReportData.symptomLabels.map((lbl, idx) => (
+                              <li key={idx}>{lbl}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-[#FAFBF9] border border-[#DCE4DE]">
+                          <p className="text-sm font-bold text-[#14231B] mb-2">
+                            Recommended Actions
+                          </p>
+                          <ol className="list-decimal pl-5 space-y-1 text-sm text-[#23372C]">
+                            {result.topMatch.disease.actions.map((act, idx) => (
+                              <li key={idx}>{act}</li>
+                            ))}
+                          </ol>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-6 py-4 border-t border-[#E6ECE7] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => downloadDiagnosisReportHtml(printableReportData)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-sm font-semibold cursor-pointer"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>Download Printable Report (.html)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCopyReport}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
+                        >
+                          {reportCopied ? (
+                            <>
+                              <Check className="w-4 h-4 text-[#195E3B]" />
+                              <span>Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-4 h-4" />
+                              <span>Copy Summary</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              window.print();
+                            } catch {
+                              // Ignore if blocked
+                            }
+                          }}
+                          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#4A5D52] hover:bg-[#F3F7F4] cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4" />
+                          <span>Try Browser Print</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setPrintFallbackOpen(false)}
+                        className="px-4 py-2.5 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-[#F3F7F4] cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -29,6 +29,20 @@ html.large-text {
 }
 
 @media print {
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  html,
+  body,
+  #root,
+  .print-block {
+    display: block !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+  }
   aside,
   header,
   .no-print {
@@ -37,5 +51,6 @@ html.large-text {
   main {
     margin: 0 !important;
     padding: 0 !important;
+    max-width: 100% !important;
   }
 }
