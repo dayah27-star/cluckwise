@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AGE_GROUPS,
   DISEASES,
   SYMPTOMS,
   SYMPTOM_BY_ID,
@@ -55,19 +56,12 @@ interface AdminViewProps {
   loading: boolean;
 }
 
-const AFFECTED_AGE_PRESETS = [
+const AGE_GROUP_OPTIONS = [
   'All ages',
-  'Chicks (0–2 weeks)',
-  'Young chickens (3–7 weeks)',
-  'Adult chickens (over 7 weeks)',
-  'Chicks & young chickens (0–7 weeks)',
-  'Growing and adult chickens',
-  'All ages (chicks and laying hens)',
-  'Laying adult hens',
-] as const;
+  ...AGE_GROUPS.map((age) => `${age.label} (${age.range})`),
+];
 
-const isPresetAge = (val: string) =>
-  (AFFECTED_AGE_PRESETS as readonly string[]).includes(val);
+const isStandardAgeGroupOption = (val: string) => AGE_GROUP_OPTIONS.includes(val);
 
 export const AdminView: React.FC<AdminViewProps> = ({
   currentAdminUid,
@@ -133,7 +127,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingSymptomImageDraft, setEditingSymptomImageDraft] = useState('');
   const [symptomImgErr, setSymptomImgErr] = useState<string | null>(null);
   const [diseaseImgErr, setDiseaseImgErr] = useState<string | null>(null);
-  const [customAgeMode, setCustomAgeMode] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
@@ -479,7 +472,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const resetDiseaseModalExtras = (customAge = false) => {
+  const resetDiseaseModalExtras = () => {
     setActionInput('');
     setSelectedStandardSymptomId('');
     setCustomSymptomLabel('');
@@ -491,7 +484,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditingSymptomImageDraft('');
     setSymptomImgErr(null);
     setDiseaseImgErr(null);
-    setCustomAgeMode(customAge);
   };
 
   const handleDiseaseFilePick = async (file: File | undefined) => {
@@ -1487,12 +1479,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     causeType: 'Viral',
                     summary: '',
                     image: '/src/assets/images/disease_flock_coop_1795249935595.jpg',
-                    affectedAges: 'All ages',
+                    affectedAges: AGE_GROUP_OPTIONS[0],
                     actions: ['Isolate affected birds', 'Maintain clean biosecurity'],
                     symptoms: [],
                     symptomImages: {},
                   });
-                  resetDiseaseModalExtras(false);
+                  resetDiseaseModalExtras();
                 }}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer whitespace-nowrap"
               >
@@ -1654,7 +1646,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             : getDiseaseSymptoms(d.id).map((s) => s.id),
                           symptomImages: d.symptomImages ? { ...d.symptomImages } : {},
                         });
-                        resetDiseaseModalExtras(!isPresetAge(d.affectedAges));
+                        resetDiseaseModalExtras();
                       }}
                       className="flex-1 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-white cursor-pointer"
                     >
@@ -1763,43 +1755,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </label>
                   <select
                     id="disease-affected-ages"
-                    value={
-                      customAgeMode || !isPresetAge(editingDisease.affectedAges)
-                        ? '__custom__'
-                        : editingDisease.affectedAges
+                    value={editingDisease.affectedAges}
+                    onChange={(e) =>
+                      setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
                     }
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '__custom__') {
-                        setCustomAgeMode(true);
-                      } else {
-                        setCustomAgeMode(false);
-                        setEditingDisease({ ...editingDisease, affectedAges: val });
-                      }
-                    }}
                     className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
                   >
-                    {AFFECTED_AGE_PRESETS.map((ageOption) => (
+                    {!isStandardAgeGroupOption(editingDisease.affectedAges) &&
+                      editingDisease.affectedAges && (
+                        <option value={editingDisease.affectedAges} hidden>
+                          {editingDisease.affectedAges}
+                        </option>
+                      )}
+                    {AGE_GROUP_OPTIONS.map((ageOption) => (
                       <option key={ageOption} value={ageOption}>
                         {ageOption}
                       </option>
                     ))}
-                    <option value="__custom__">Custom age note...</option>
                   </select>
-                  {(customAgeMode || !isPresetAge(editingDisease.affectedAges)) && (
-                    <input
-                      type="text"
-                      required
-                      maxLength={150}
-                      value={editingDisease.affectedAges}
-                      onChange={(e) =>
-                        setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
-                      }
-                      placeholder="Enter custom affected age group..."
-                      aria-label="Custom affected chicken age"
-                      className="mt-2 w-full px-4 py-2.5 rounded-xl border border-[#CBD6CE] text-sm sm:text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
-                    />
-                  )}
                 </div>
               </div>
 
