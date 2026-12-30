@@ -55,6 +55,20 @@ interface AdminViewProps {
   loading: boolean;
 }
 
+const AFFECTED_AGE_PRESETS = [
+  'All ages',
+  'Chicks (0–2 weeks)',
+  'Young chickens (3–7 weeks)',
+  'Adult chickens (over 7 weeks)',
+  'Chicks & young chickens (0–7 weeks)',
+  'Growing and adult chickens',
+  'All ages (chicks and laying hens)',
+  'Laying adult hens',
+] as const;
+
+const isPresetAge = (val: string) =>
+  (AFFECTED_AGE_PRESETS as readonly string[]).includes(val);
+
 export const AdminView: React.FC<AdminViewProps> = ({
   currentAdminUid,
   allUsers,
@@ -119,6 +133,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingSymptomImageDraft, setEditingSymptomImageDraft] = useState('');
   const [symptomImgErr, setSymptomImgErr] = useState<string | null>(null);
   const [diseaseImgErr, setDiseaseImgErr] = useState<string | null>(null);
+  const [customAgeMode, setCustomAgeMode] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
@@ -464,7 +479,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const resetDiseaseModalExtras = () => {
+  const resetDiseaseModalExtras = (customAge = false) => {
     setActionInput('');
     setSelectedStandardSymptomId('');
     setCustomSymptomLabel('');
@@ -476,6 +491,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditingSymptomImageDraft('');
     setSymptomImgErr(null);
     setDiseaseImgErr(null);
+    setCustomAgeMode(customAge);
   };
 
   const handleDiseaseFilePick = async (file: File | undefined) => {
@@ -1476,7 +1492,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     symptoms: [],
                     symptomImages: {},
                   });
-                  resetDiseaseModalExtras();
+                  resetDiseaseModalExtras(false);
                 }}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#195E3B] hover:bg-[#134A2E] text-white text-base font-semibold cursor-pointer whitespace-nowrap"
               >
@@ -1638,7 +1654,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             : getDiseaseSymptoms(d.id).map((s) => s.id),
                           symptomImages: d.symptomImages ? { ...d.symptomImages } : {},
                         });
-                        resetDiseaseModalExtras();
+                        resetDiseaseModalExtras(!isPresetAge(d.affectedAges));
                       }}
                       className="flex-1 py-2 rounded-xl border border-[#CBD6CE] text-sm font-semibold text-[#14231B] hover:bg-white cursor-pointer"
                     >
@@ -1742,17 +1758,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-bold text-[#14231B] mb-1.5">Affected Ages</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={150}
-                    value={editingDisease.affectedAges}
-                    onChange={(e) =>
-                      setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
+                  <label htmlFor="disease-affected-ages" className="block text-sm font-bold text-[#14231B] mb-1.5">
+                    Affected Chicken Age
+                  </label>
+                  <select
+                    id="disease-affected-ages"
+                    value={
+                      customAgeMode || !isPresetAge(editingDisease.affectedAges)
+                        ? '__custom__'
+                        : editingDisease.affectedAges
                     }
-                    className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
-                  />
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setCustomAgeMode(true);
+                      } else {
+                        setCustomAgeMode(false);
+                        setEditingDisease({ ...editingDisease, affectedAges: val });
+                      }
+                    }}
+                    className="w-full px-4 py-3 rounded-xl border border-[#CBD6CE] text-base text-[#14231B] bg-white focus:outline-none focus:border-[#195E3B]"
+                  >
+                    {AFFECTED_AGE_PRESETS.map((ageOption) => (
+                      <option key={ageOption} value={ageOption}>
+                        {ageOption}
+                      </option>
+                    ))}
+                    <option value="__custom__">Custom age note...</option>
+                  </select>
+                  {(customAgeMode || !isPresetAge(editingDisease.affectedAges)) && (
+                    <input
+                      type="text"
+                      required
+                      maxLength={150}
+                      value={editingDisease.affectedAges}
+                      onChange={(e) =>
+                        setEditingDisease({ ...editingDisease, affectedAges: e.target.value })
+                      }
+                      placeholder="Enter custom affected age group..."
+                      aria-label="Custom affected chicken age"
+                      className="mt-2 w-full px-4 py-2.5 rounded-xl border border-[#CBD6CE] text-sm sm:text-base text-[#14231B] focus:outline-none focus:border-[#195E3B]"
+                    />
+                  )}
                 </div>
               </div>
 
